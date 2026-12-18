@@ -35,6 +35,10 @@ which indexes the overlay. From then on every `sudo port sync` (or
 | `llvm-22`, `clang-22` | The same for LLVM 22.1.8 (more ports accept `llvm-22`). |
 | `mlir-23`, `mlir-22` | MLIR (libraries, `mlir-opt`, `mlir-translate`, `mlir-tblgen`, CMake package) from its own prebuilt release, on top of `llvm-NN`. Tested by lowering MLIR to PowerPC code with clang and running it. |
 | `libclc-23` | OpenCL's built-in library for AMDGPU, NVPTX and SPIR-V (the stock subport needs macOS 10.12 and libc++). Built on the Mac from the LLVM 23.1.8 source with `clang-23`; takes a while on a G5. |
+| `hwloc` | On PowerPC Macs (no `machdep.cpu` sysctls) the topology had no cores, so Open MPI could not place processes. Cores per package now come from `hw.physicalcpu` / `hw.packages`. |
+| `spirv-tools` | abseil's thread id uses `pthread_threadid_np` (10.6+); 10.5 uses the Mach thread port. Links GCC's libatomic for 64-bit atomics on 32-bit PowerPC. |
+| `py-llvmlite` | Links the shared `libLLVM` on PowerPC (all of LLVM linked statically exceeds the 16 MB reach of a PowerPC branch). Compiling IR to PowerPC code works; the JIT does not yet (LLVM's RuntimeDyld has no PowerPC Mach-O support), so Numba won't run yet. |
+| `c3` | Builds with `clang-22` (GCC puts `main` in `__text_startup`, which ld64-97 can't branch out of in a binary this large), with legacy-support and without `-Werror`. The compiler runs and cross-compiles; C3 has no PowerPC Mac target yet. |
 | `include-what-you-use` | 0.27 with C++17 from GCC 15 and no Python 3.14 step; builds against `clang-23`. |
 | `mpich` | The `-clang22`/`-clang23` subports are allowed on 10.5 (our clangs run there). `mpich-clang23` is tested with a 4-process MPI program. |
 | `mpstats` | `mpstats submit` fails on 10.5 with "SSL connect error": MacPorts base links Apple's libcurl, which has no TLS 1.2. This version runs it with MacPorts' own curl (only libcurl is redirected), so the weekly statistics job and running it by hand both work. |

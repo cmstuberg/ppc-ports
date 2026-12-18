@@ -1,0 +1,13 @@
+--- hwloc/topology-darwin.c	2026-12-17 21:20:14
++++ hwloc/topology-darwin.c	2026-12-17 21:20:14
+@@ -853,6 +853,10 @@
+        * can be larger than the actual number for this model.
+        */
+       cores_per_package = _cores_per_package;
++    else if (!hwloc_get_sysctlbyname("hw.physicalcpu", &_cores_per_package) && _cores_per_package > 0
++             && !(_cores_per_package % npackages))
++      /* no machdep.cpu (PowerPC Macs): physical cores spread evenly over the packages */
++      cores_per_package = _cores_per_package / npackages;
+     else
+       /* no idea */
+       cores_per_package = 0;

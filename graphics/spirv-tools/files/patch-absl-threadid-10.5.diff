@@ -1,0 +1,16 @@
+--- external/abseil_cpp/absl/base/internal/sysinfo.cc.orig
++++ external/abseil_cpp/absl/base/internal/sysinfo.cc
+@@ -444,7 +444,13 @@
+   // `nullptr` here implies this thread.  This only fails if the specified
+   // thread is invalid or the pointer-to-tid is null, so we needn't worry about
+   // it.
++#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
++    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 1060
++  // Mac OS X 10.5 has no pthread_threadid_np; the Mach thread port is unique too.
++  tid = pthread_mach_thread_np(pthread_self());
++#else
+   pthread_threadid_np(nullptr, &tid);
++#endif
+   return static_cast<pid_t>(tid);
+ }
+ 
