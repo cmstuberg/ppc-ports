@@ -1,0 +1,28 @@
+--- lib/CMakeLists.txt	2026-12-18 09:55:34.000000000 -0700
++++ lib/CMakeLists.txt	2026-12-18 09:55:34.000000000 -0700
+@@ -144,6 +144,15 @@
+   include(${CLSPV_LLVM_BINARY_DIR}/lib/cmake/llvm/LLVMConfig.cmake)
+ 
+   llvm_map_components_to_libnames(CLSPV_LLVM_LINKS ${CLSPV_LLVM_COMPONENTS})
++  # With an LLVM built as one shared library (LLVM_LINK_LLVM_DYLIB), clang's
++  # libraries already bring libLLVM; linking the static components as well
++  # puts LLVM in the process twice ("Option ... already exists").
++  if(LLVM_LINK_LLVM_DYLIB)
++    set(CLSPV_LLVM_COMPONENTS LLVM)
++    set(CLSPV_LLVM_EXTRA_LINKS)
++  else()
++    set(CLSPV_LLVM_EXTRA_LINKS LLVMIRReader LLVMLinker)
++  endif()
+ 
+   include(${CLSPV_LLVM_BINARY_DIR}/lib/cmake/clang/ClangConfig.cmake)
+ endif()
+@@ -156,8 +165,7 @@
+ add_dependencies(clspv_core clspv_baked_opencl_header clspv_builtin_library clspv64_builtin_library)
+ target_link_libraries(clspv_core PUBLIC clspv_passes)
+ target_link_libraries(clspv_core PRIVATE
+-  LLVMIRReader
+-  LLVMLinker
++  ${CLSPV_LLVM_EXTRA_LINKS}
+   ${CLSPV_LLVM_COMPONENTS}
+   clangAST
+   clangBasic

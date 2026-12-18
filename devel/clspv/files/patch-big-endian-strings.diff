@@ -1,0 +1,28 @@
+--- lib/SPIRVProducerPass.cpp	2026-12-18 10:07:18.000000000 -0700
++++ lib/SPIRVProducerPass.cpp	2026-12-18 10:07:18.000000000 -0700
+@@ -7190,17 +7190,22 @@
+   }
+   case SPIRVOperandType::LITERAL_STRING: {
+     std::string Str = Op.getLiteralStr();
+-    const char *Data = Str.c_str();
++    // SPIR-V packs a literal string with the first character in the
++    // low-order byte of each word, whatever the host byte order.
++    const unsigned char *Data =
++        reinterpret_cast<const unsigned char *>(Str.c_str());
+     size_t WordSize = Str.size() / 4;
+     for (unsigned Idx = 0; Idx < WordSize; Idx++) {
+-      WriteOneWord(*reinterpret_cast<const uint32_t *>(&Data[4 * Idx]));
++      const unsigned char *P = &Data[4 * Idx];
++      WriteOneWord(uint32_t(P[0]) | uint32_t(P[1]) << 8 | uint32_t(P[2]) << 16 |
++                   uint32_t(P[3]) << 24);
+     }
+ 
+     uint32_t Remainder = Str.size() % 4;
+     uint32_t LastWord = 0;
+     if (Remainder) {
+       for (unsigned Idx = 0; Idx < Remainder; Idx++) {
+-        LastWord |= Data[4 * WordSize + Idx] << 8 * Idx;
++        LastWord |= uint32_t(Data[4 * WordSize + Idx]) << 8 * Idx;
+       }
+     }
+ 
