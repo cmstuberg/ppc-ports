@@ -1,0 +1,88 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+# LLVM 22 for Mac OS X 10.5 PowerPC, from the Darwin PowerPC fork
+# (github.com/cmstuberg/llvm-darwin-ppc). MacPorts' own llvm-22 does not build
+# on PowerPC: LLVM dropped Darwin PowerPC in 2018-2025. This port installs the
+# fork's prebuilt tree in the same layout as the stock port: all targets,
+# libLLVM.dylib, the LLVM tools and CMake package. clang, clang-tools-extra and
+# lld are in clang-22.
+
+PortSystem          1.0
+
+name                llvm-22
+version             22.1.8
+revision            0
+categories          lang
+license             Apache-2 NCSA
+maintainers         nomaintainer
+platforms           {darwin == 9}
+supported_archs     ppc
+description         LLVM 22 (Darwin PowerPC fork), prebuilt
+long_description    {*}${description}: libraries, headers and tools with the \
+                    PowerPC Darwin target restored, for ports that depend on llvm-22.
+
+set llvm_version    22
+set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
+# The prebuilt tree, from a llvm-darwin-ppc release. Both llvm-NN and clang-NN
+# use the same archive (one download, shared through dist_subdir).
+set ppc_build       1
+master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/llvm-${version}-ppc${ppc_build}/
+distname            llvm-${version}-darwin9-ppc
+dist_subdir         llvm-${llvm_version}
+use_xz              yes
+extract.mkdir       yes
+checksums           rmd160  b051fbb1299024a7be7125f5fc5a720f0452e244 \
+                    sha256  0fd7960918aa879cb0f680326ac917ed4b654be3b2855ebcb1187c69080c11d1 \
+                    size    196312780
+set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
+
+# MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
+# GitHub requires; download with MacPorts' curl instead. The checksum phase
+# still verifies the file as usual.
+depends_fetch-append port:curl
+fetch {
+    set ppc_file ${distpath}/${distname}${extract.suffix}
+    if {![file exists ${ppc_file}]} {
+        file mkdir ${distpath}
+        system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${ppc_file}.part] [shellescape [lindex ${master_sites} 0]${distname}${extract.suffix}]"
+        file rename -force ${ppc_file}.part ${ppc_file}
+    }
+}
+
+# The tree is built for /opt/local (paths to GCC 15 and MacPorts' runtime are
+# compiled in).
+pre-fetch {
+    if {${prefix} ne "/opt/local"} {
+        return -code error "${name} is prebuilt for the /opt/local prefix"
+    }
+}
+
+source ${filespath}/common.tcl
+
+# Built against GCC 15's libstdc++ (libgcc15 provides the runtime).
+depends_lib         port:libgcc15 port:gcc15 port:legacy-support
+
+use_configure       no
+build {}
+
+destroot {
+    xinstall -d ${destroot}${llvm_dir} ${destroot}${prefix}/bin
+    set n [ppc_install_part ${ppc_llvm_stage} ${destroot}${llvm_dir} \
+               ${destroot}${prefix}/bin mp-${llvm_version} 0]
+    ui_debug "llvm-${llvm_version}: installed ${n} files"
+
+    # On 10.5 PowerPC, code using LLVM also needs: 64-bit atomics (GCC 15's
+    # libatomic), newer libc calls (legacy-support) and __builtin_available's
+    # runtime check (libLLVMPPCDarwinSupport.a, until compiler-rt builds). Not
+    # CoreFoundation: on 10.5 it loads Apple's libstdc++, which clashes with GCC 15's.
+    set f [open ${destroot}${llvm_dir}/lib/cmake/llvm/LLVMConfig.cmake a]
+    puts $f ""
+    puts $f "# Darwin PowerPC (Mac OS X 10.5): link support LLVM's code relies on."
+    puts $f "if(TARGET LLVMSupport)"
+    puts $f "  set_property(TARGET LLVMSupport APPEND PROPERTY INTERFACE_LINK_LIBRARIES"
+    puts $f "    \"${llvm_dir}/lib/libLLVMPPCDarwinSupport.a\""
+    puts $f "    \"${prefix}/lib/libMacportsLegacySupport.a\""
+    puts $f "    \"${prefix}/lib/gcc15/libatomic.a\")"
+    puts $f "endif()"
+    close $f
+}
