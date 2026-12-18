@@ -33,6 +33,7 @@ which indexes the overlay. From then on every `sudo port sync` (or
 |---|---|
 | `llvm-23`, `clang-23` | LLVM/clang 23.1.8 with Darwin PowerPC restored ([llvm-darwin-ppc](https://github.com/cmstuberg/llvm-darwin-ppc)): all targets, the LLVM tools, clang-tools-extra (clangd, clang-tidy, clang-format, ...) and lld, as MacPorts' own ports have. Installs a prebuilt, checksummed tree from a GitHub release (about 200 MB, shared by both ports). `clang-mp-23` uses MacPorts GCC 15's libstdc++ and follows MacPorts' conventions (`-stdlib=macports-libstdc++`, libatomic). |
 | `llvm-22`, `clang-22` | The same for LLVM 22.1.8 (more ports accept `llvm-22`). |
+| `mlir-23` | MLIR 23.1.8 (libraries, `mlir-opt`, `mlir-translate`, `mlir-tblgen`, CMake package) from its own prebuilt release, on top of `llvm-23`. Tested by lowering MLIR to PowerPC code with clang-23 and running it. |
 | `include-what-you-use` | 0.27 with C++17 from GCC 15 and no Python 3.14 step; builds against `clang-23`. |
 | `mpich` | The `-clang22`/`-clang23` subports are allowed on 10.5 (our clangs run there). `mpich-clang23` is tested with a 4-process MPI program. |
 | `mpstats` | `mpstats submit` fails on 10.5 with "SSL connect error": MacPorts base links Apple's libcurl, which has no TLS 1.2. This version runs it with MacPorts' own curl (only libcurl is redirected), so the weekly statistics job and running it by hand both work. |
@@ -41,7 +42,7 @@ Ports elsewhere in MacPorts that depend on `clang-23` work with these as they ar
 
 These ports fetch their downloads with MacPorts' `curl`: MacPorts base on 10.5 uses Apple's libcurl, which cannot reach GitHub over modern TLS.
 
-Coming next: Open MPI 5 (builds, launcher still being fixed on 32-bit PowerPC), and the LLVM subprojects (`mlir`, `flang`, `lldb`, `libclc`).
+Coming next: `mlir-22`, `libclc-23`, Open MPI 5 (computes correctly on 32-bit PowerPC; output forwarding still being fixed), `flang` and `lldb`.
 
 ## Notes
 
