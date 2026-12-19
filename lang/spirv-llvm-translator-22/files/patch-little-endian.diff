@@ -1,0 +1,89 @@
+--- lib/SPIRV/libSPIRV/SPIRVStream.h
++++ lib/SPIRV/libSPIRV/SPIRVStream.h
+@@ -98,10 +98,23 @@
+   friend spv_ostream &operator<<(spv_ostream &O, const SPIRVNL &E);
+ };
+ 
++// SPIR-V binaries are written little-endian whatever the host byte order, as
++// every other producer does (strings are packed into words in that order).
++inline uint32_t readLittleEndianWord(std::istream &IS) {
++  unsigned char B[4] = {0, 0, 0, 0};
++  IS.read(reinterpret_cast<char *>(B), sizeof(B));
++  return uint32_t(B[0]) | (uint32_t(B[1]) << 8) | (uint32_t(B[2]) << 16) |
++         (uint32_t(B[3]) << 24);
++}
++inline void writeLittleEndianWord(std::ostream &OS, uint32_t W) {
++  const char B[4] = {char(W & 0xFF), char((W >> 8) & 0xFF),
++                     char((W >> 16) & 0xFF), char((W >> 24) & 0xFF)};
++  OS.write(B, sizeof(B));
++}
++
+ template <typename T>
+ const SPIRVDecoder &decodeBinary(const SPIRVDecoder &I, T &V) {
+-  uint32_t W;
+-  I.IS.read(reinterpret_cast<char *>(&W), sizeof(W));
++  uint32_t W = readLittleEndianWord(I.IS);
+   V = static_cast<T>(W);
+   SPIRVDBG(spvdbgs() << "Read word: W = " << W << " V = " << V << '\n');
+   return I;
+@@ -186,7 +199,7 @@
+   }
+ #endif
+   uint32_t W = static_cast<uint32_t>(V);
+-  O.OS.write(reinterpret_cast<char *>(&W), sizeof(W));
++  writeLittleEndianWord(O.OS, W);
+   return O;
+ }
+ 
+--- lib/SPIRV/libSPIRV/SPIRVModule.cpp
++++ lib/SPIRV/libSPIRV/SPIRVModule.cpp
+@@ -2680,7 +2680,8 @@
+   MI.setAutoAddExtensions(false);
+ 
+   SPIRVWord Header[5] = {0};
+-  I.read(reinterpret_cast<char *>(&Header), sizeof(Header));
++  for (SPIRVWord &W : Header)
++    W = readLittleEndianWord(I);
+ 
+   SPIRVErrorLog &ErrorLog = MI.getErrorLog();
+   if (!ErrorLog.checkError(!I.eof(), SPIRVEC_InvalidModule,
+@@ -2725,8 +2726,7 @@
+ 
+   SPIRVEntry *Scope = nullptr;
+   while (true) {
+-    SPIRVWord WordCountAndOpCode = 0;
+-    I.read(reinterpret_cast<char *>(&WordCountAndOpCode), sizeof(SPIRVWord));
++    SPIRVWord WordCountAndOpCode = readLittleEndianWord(I);
+     SPIRVDBG(spvdbgs() << "Read word: W = " << WordCountAndOpCode
+                        << " V = 0\n");
+     SPIRVWord WordCount = WordCountAndOpCode >> 16;
+--- lib/SPIRV/libSPIRV/SPIRVValue.h
++++ lib/SPIRV/libSPIRV/SPIRVValue.h
+@@ -188,9 +188,25 @@
+     }
+     constexpr auto ValueSize = static_cast<unsigned>(sizeof(T));
+     assert((ValueSize <= 8) && "Incorrect result type of requested value");
++    // Words hold the value low word first: assemble it arithmetically, so
++    // this also works on a big-endian host.
++    uint64_t Bits = 0;
++    for (unsigned W = 0; W < NumWords && W < 2; ++W)
++      Bits |= uint64_t(Words[W]) << (W * SpirvWordBitWidth);
+     T TheValue{};
+-    unsigned CopyBytes = std::min(ValueSize, NumWords * SpirvWordSize);
+-    std::memcpy(&TheValue, Words.data(), CopyBytes);
++    if constexpr (ValueSize == 8) {
++      uint64_t B = Bits;
++      std::memcpy(&TheValue, &B, ValueSize);
++    } else if constexpr (ValueSize == 4) {
++      uint32_t B = static_cast<uint32_t>(Bits);
++      std::memcpy(&TheValue, &B, ValueSize);
++    } else if constexpr (ValueSize == 2) {
++      uint16_t B = static_cast<uint16_t>(Bits);
++      std::memcpy(&TheValue, &B, ValueSize);
++    } else {
++      uint8_t B = static_cast<uint8_t>(Bits);
++      std::memcpy(&TheValue, &B, ValueSize);
++    }
+     return TheValue;
+   }
+ 
