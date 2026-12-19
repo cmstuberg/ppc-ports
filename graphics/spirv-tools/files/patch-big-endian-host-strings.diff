@@ -1,0 +1,24 @@
+--- source/binary.cpp
++++ source/binary.cpp
+@@ -664,8 +664,19 @@
+     case SPV_OPERAND_TYPE_LITERAL_STRING:
+     case SPV_OPERAND_TYPE_OPTIONAL_LITERAL_STRING: {
+       const size_t max_words = _.num_words - _.word_index;
+-      std::string string =
+-          spvtools::utils::MakeString(_.words + _.word_index, max_words, false);
++      // Read the words in host order (peekAt), so a module whose byte order
++      // differs from the host's (little-endian SPIR-V on a big-endian host)
++      // decodes its strings correctly. Stop after the word holding the null.
++      std::vector<uint32_t> string_words;
++      for (size_t i = 0; i < max_words; ++i) {
++        const uint32_t w = peekAt(_.word_index + i);
++        string_words.push_back(w);
++        if ((w & 0xFFu) == 0 || (w & 0xFF00u) == 0 || (w & 0xFF0000u) == 0 ||
++            (w & 0xFF000000u) == 0)
++          break;
++      }
++      std::string string = spvtools::utils::MakeString(
++          string_words.data(), string_words.size(), false);
+ 
+       if (string.length() == max_words * 4)
+         return exhaustedInputDiagnostic(inst_offset, opcode, type);

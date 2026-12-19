@@ -1,0 +1,88 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+# SPIRV-LLVM-Translator for LLVM 23 on Mac OS X 10.5 PowerPC: the stock
+# spirv-llvm-translator-23 recipe (a subport of MacPorts' llvm-23, which needs
+# macOS 10.12 and libc++), built standalone against the Darwin PowerPC fork's
+# llvm-23 from ppc-ports with its clang-23.
+
+PortSystem          1.0
+PortGroup           cmake 1.1
+
+name                spirv-llvm-translator-23
+version             23.1.1
+revision            1
+categories          lang
+license             NCSA
+maintainers         nomaintainer
+platforms           {darwin == 9}
+homepage            https://github.com/KhronosGroup/SPIRV-LLVM-Translator
+description         LLVM/SPIR-V Bi-Directional Translator
+long_description    A library and tool for translation between LLVM IR and \
+                    SPIR-V.
+
+set llvm_version    23
+set sub_prefix      ${prefix}/libexec/llvm-${llvm_version}
+
+# Bundle the SPIRV-Headers commit required by this translator version;
+# it postdates all released SPIRV-Headers tags.
+set dist            SPIRV-LLVM-Translator-${version}
+set spirv_headers_commit 575b6512579ebde466ed3dfc04e413439d14d95d
+master_sites        https://github.com/KhronosGroup/SPIRV-LLVM-Translator/archive/v${version}/ \
+                    https://github.com/KhronosGroup/SPIRV-Headers/archive/:spirv_headers
+distfiles           ${dist}.tar.gz \
+                    ${spirv_headers_commit}.tar.gz:spirv_headers
+checksums           ${dist}.tar.gz \
+                    rmd160  e23728508a341e6c9b68f06e951a4322938e208e \
+                    sha256  9e0bf1beb0ab7edca6cd8c17fd9bbb7ce3dcd520f3e969e0485ff5b00931f929 \
+                    size    1928919 \
+                    ${spirv_headers_commit}.tar.gz \
+                    rmd160  85f9b2a4b8fbfab77b6cd8e9c20ecb1e11601654 \
+                    sha256  775ee89eb77d067df3f5736e2b4bb2f5f3e39ead915f11f3d366139dcb42209d \
+                    size    570306
+dist_subdir         llvm
+worksrcdir          ${dist}
+
+# MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
+# GitHub requires; download with MacPorts' curl instead.
+depends_fetch-append port:curl
+fetch {
+    file mkdir ${distpath}
+    foreach {f url} [list ${dist}.tar.gz \
+                         https://github.com/KhronosGroup/SPIRV-LLVM-Translator/archive/v${version}/${dist}.tar.gz \
+                         ${spirv_headers_commit}.tar.gz \
+                         https://github.com/KhronosGroup/SPIRV-Headers/archive/${spirv_headers_commit}.tar.gz] {
+        set out ${distpath}/${f}
+        if {![file exists ${out}]} {
+            system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${out}.part] [shellescape ${url}]"
+            file rename -force ${out}.part ${out}
+        }
+    }
+}
+
+# Write and read SPIR-V little-endian on a big-endian host too (strings are
+# packed into words in that order), and assemble 64/16/8-bit literals from
+# their words arithmetically instead of with memcpy.
+patchfiles          patch-little-endian.diff
+
+depends_build-append port:spirv-tools
+depends_lib-append  port:llvm-${llvm_version}
+
+configure.compiler  macports-clang-${llvm_version}
+cmake.generator     Ninja
+cmake.install_prefix ${sub_prefix}
+cmake.build_type    Release
+configure.args-append \
+                    -DLLVM_DIR=${sub_prefix}/lib/cmake/llvm \
+                    -DLLVM_LINK_LLVM_DYLIB=ON \
+                    -DCCACHE_ALLOWED=OFF \
+                    -DLLVM_SPIRV_INCLUDE_TESTS=OFF \
+                    -DLLVM_EXTERNAL_SPIRV_HEADERS_SOURCE_DIR=${workpath}/SPIRV-Headers-${spirv_headers_commit}
+build.target        llvm-spirv
+
+post-destroot {
+    # versioned link, as MacPorts' llvm ports make for their tools
+    ln -s ../libexec/llvm-${llvm_version}/bin/llvm-spirv ${destroot}${prefix}/bin/llvm-spirv-mp-${llvm_version}
+}
+
+livecheck.url       ${homepage}/tags
+livecheck.regex     v([quotemeta ${llvm_version}.]\[\\d.\]+)\\.tar\\.gz

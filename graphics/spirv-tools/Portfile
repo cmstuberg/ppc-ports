@@ -9,10 +9,11 @@ PortGroup           conflicts_build 1.0
 github.setup        KhronosGroup SPIRV-Tools 1.4.363.0 vulkan-sdk-
 github.tarball_from archive
 name                spirv-tools
-revision            1
+revision            2
 
 # local: abseil uses pthread_threadid_np (10.6+); use the Mach thread port on 10.5.
-patchfiles-append   patch-absl-threadid-10.5.diff
+patchfiles-append   patch-absl-threadid-10.5.diff \
+                    patch-big-endian-host-strings.diff
 # local: on 32-bit PowerPC abseil's 64-bit atomics come from GCC's libatomic.
 if {${build_arch} eq "ppc"} {
     configure.ldflags-append -latomic
