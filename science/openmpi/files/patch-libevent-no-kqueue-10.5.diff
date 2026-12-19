@@ -1,0 +1,71 @@
+--- 3rd-party/openpmix/src/include/pmix_types.h
++++ 3rd-party/openpmix/src/include/pmix_types.h
+@@ -253,7 +253,27 @@
+ typedef struct event_base pmix_event_base_t;
+ typedef struct event pmix_event_t;
+ 
++
++/* libevent's kqueue backend misses events on pipes on Mac OS X 10.5 (the
++ * launcher then hangs or loses output): leave it out there. */
++#if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
++    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 1060 && !PMIX_HAVE_LIBEV
++static inline struct event_base *pmix_event_base_new_nokqueue(void)
++{
++    struct event_base *b;
++    struct event_config *c = event_config_new();
++    if (NULL == c) {
++        return event_base_new();
++    }
++    event_config_avoid_method(c, "kqueue");
++    b = event_base_new_with_config(c);
++    event_config_free(c);
++    return b;
++}
++#define pmix_event_base_create() pmix_event_base_new_nokqueue()
++#else
+ #define pmix_event_base_create() event_base_new()
++#endif
+ 
+ #define pmix_event_base_free(b) event_base_free(b)
+ 
+--- 3rd-party/prrte/src/event/event-internal.h
++++ 3rd-party/prrte/src/event/event-internal.h
+@@ -67,7 +67,27 @@
+ #define PRTE_EVLOOP_ONCE     EVLOOP_ONCE     /**< Block at most once. */
+ #define PRTE_EVLOOP_NONBLOCK EVLOOP_NONBLOCK /**< Do not block. */
+ 
++
++/* libevent's kqueue backend misses events on pipes on Mac OS X 10.5 (the
++ * launcher then hangs or loses output): leave it out there. */
++#if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
++    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 1060 && !PMIX_HAVE_LIBEV
++static inline struct event_base *prte_event_base_new_nokqueue(void)
++{
++    struct event_base *b;
++    struct event_config *c = event_config_new();
++    if (NULL == c) {
++        return event_base_new();
++    }
++    event_config_avoid_method(c, "kqueue");
++    b = event_base_new_with_config(c);
++    event_config_free(c);
++    return b;
++}
++#define prte_event_base_create() prte_event_base_new_nokqueue()
++#else
+ #define prte_event_base_create() event_base_new()
++#endif
+ 
+ #define prte_event_base_free(x) event_base_free(x)
+ 
+--- 3rd-party/prrte/src/event/event.c
++++ 3rd-party/prrte/src/event/event.c
+@@ -33,7 +33,7 @@
+     prte_event_use_threads();
+ 
+     /* get our event base */
+-    if (NULL == (prte_sync_event_base = event_base_new())) {
++    if (NULL == (prte_sync_event_base = prte_event_base_create())) {
+         return PRTE_ERROR;
+     }
+     /* PRTE tools "block" in their own loop over the event

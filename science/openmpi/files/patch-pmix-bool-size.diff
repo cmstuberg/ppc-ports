@@ -1,0 +1,73 @@
+--- 3rd-party/openpmix/src/mca/bfrops/base/bfrop_base_fns.c
++++ 3rd-party/openpmix/src/mca/bfrops/base/bfrop_base_fns.c
+@@ -76,7 +76,7 @@
+         case PMIX_UNDEF:
+             break;
+         case PMIX_BOOL:
+-            memcpy(&(v->data.flag), data, 1);
++            memcpy(&(v->data.flag), data, sizeof(bool));
+             break;
+         case PMIX_BYTE:
+             memcpy(&(v->data.byte), data, 1);
+@@ -1000,6 +1000,8 @@
+             rc = PMIX_ERR_UNKNOWN_DATA_TYPE;
+             break;
+         case PMIX_BOOL:
++            *sz = array->size * sizeof(bool);
++            break;
+         case PMIX_BYTE:
+         case PMIX_INT8:
+         case PMIX_UINT8:
+@@ -1348,6 +1350,8 @@
+             rc = PMIX_ERR_UNKNOWN_DATA_TYPE;
+             break;
+         case PMIX_BOOL:
++            *sz = sizeof(bool);
++            break;
+         case PMIX_BYTE:
+         case PMIX_INT8:
+         case PMIX_UINT8:
+--- 3rd-party/openpmix/src/mca/bfrops/v12/bfrop_v12.c
++++ 3rd-party/openpmix/src/mca/bfrops/v12/bfrop_v12.c
+@@ -385,7 +385,7 @@
+         case PMIX_UNDEF:
+             break;
+         case PMIX_BOOL:
+-            memcpy(&(v->data.flag), data, 1);
++            memcpy(&(v->data.flag), data, sizeof(bool));
+             break;
+         case PMIX_BYTE:
+             memcpy(&(v->data.byte), data, 1);
+@@ -474,8 +474,8 @@
+             rc = PMIX_ERR_UNKNOWN_DATA_TYPE;
+             break;
+         case PMIX_BOOL:
+-            memcpy(*data, &(kv->data.flag), 1);
+-            *sz = 1;
++            memcpy(*data, &(kv->data.flag), sizeof(bool));
++            *sz = sizeof(bool);
+             break;
+         case PMIX_BYTE:
+             memcpy(*data, &(kv->data.byte), 1);
+--- 3rd-party/openpmix/src/mca/bfrops/v20/bfrop_pmix20.c
++++ 3rd-party/openpmix/src/mca/bfrops/v20/bfrop_pmix20.c
+@@ -326,7 +326,7 @@
+         case PMIX_UNDEF:
+             break;
+         case PMIX_BOOL:
+-            memcpy(&(v->data.flag), data, 1);
++            memcpy(&(v->data.flag), data, sizeof(bool));
+             break;
+         case PMIX_BYTE:
+             memcpy(&(v->data.byte), data, 1);
+@@ -456,8 +456,8 @@
+             rc = PMIX_ERR_UNKNOWN_DATA_TYPE;
+             break;
+         case PMIX_BOOL:
+-            memcpy(*data, &(kv->data.flag), 1);
+-            *sz = 1;
++            memcpy(*data, &(kv->data.flag), sizeof(bool));
++            *sz = sizeof(bool);
+             break;
+         case PMIX_BYTE:
+             memcpy(*data, &(kv->data.byte), 1);
