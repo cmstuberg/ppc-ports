@@ -11,7 +11,7 @@ PortSystem          1.0
 
 name                llvm-23
 version             23.1.8
-revision            1
+revision            2
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
@@ -25,15 +25,15 @@ set llvm_version    23
 set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
 # The prebuilt tree, from a llvm-darwin-ppc release. Both llvm-NN and clang-NN
 # use the same archive (one download, shared through dist_subdir).
-set ppc_build       1
+set ppc_build       2
 master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/llvm-${version}-ppc${ppc_build}/
 distname            llvm-${version}-darwin9-ppc
-dist_subdir         llvm-${llvm_version}
+dist_subdir         llvm-${llvm_version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  40357f99d1f32a4b7496182a1eabc7442352c10c \
-                    sha256  d64126769536b5f6b4d96d16be029613c621de1f95a57523847f965b9ab85173 \
-                    size    206017804
+checksums           rmd160  104d97c161500d7e67d93db353a3a33bab87e6e8 \
+                    sha256  5ae704cdfddd70b1d5583e586e1847f2840b67263b2772a77d5405de5a04970b \
+                    size    206026440
 set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
@@ -85,5 +85,10 @@ destroot {
     puts $f "    \"${prefix}/lib/libMacportsLegacySupport.a\""
     puts $f "    \"${prefix}/lib/libgcc/libatomic.dylib\")"
     puts $f "endif()"
+    # LLVM is built with libstdc++'s old string ABI. Code built against it must
+    # match; HandleLLVMOptions would otherwise pick GCC 15's default (the new
+    # one) for out-of-tree projects, which then fail to link with libLLVM.
+    puts $f "set(GLIBCXX_USE_CXX11_ABI OFF CACHE BOOL \"Use new libstdc++ CXX11 ABI (must match LLVM's)\")"
+    puts $f "add_compile_definitions(_GLIBCXX_USE_CXX11_ABI=0)"
     close $f
 }
