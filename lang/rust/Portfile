@@ -1,0 +1,73 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+# Rust for Mac OS X 10.5 PowerPC (powerpc-apple-darwin), from
+# github.com/cmstuberg/rust-darwin-ppc: rustc, rustdoc and the standard library,
+# prebuilt, in the layout of MacPorts' own rust port. cargo is its own port and
+# shares the download.
+
+PortSystem          1.0
+
+name                rust
+version             1.94.1
+revision            0
+categories          lang devel
+license             {MIT Apache-2}
+maintainers         nomaintainer
+platforms           {darwin == 9}
+supported_archs     ppc
+homepage            https://www.rust-lang.org
+description         Rust compiler and standard library for PowerPC Mac OS X (prebuilt)
+long_description    {*}${description}: the powerpc-apple-darwin target, with rustc \
+                    running on the G4/G5 itself. Built from the patch series in \
+                    rust-darwin-ppc on top of the Darwin PowerPC LLVM 22.
+
+set ppc_build       1
+master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
+distname            rust-${version}-darwin9-ppc
+dist_subdir         rust-${version}/ppc${ppc_build}
+use_xz              yes
+extract.mkdir       yes
+checksums           rmd160  d1347e2971307354ce8b9362bfd0ceb154b5b7a9 \
+                    sha256  2a31bafafe691e7f9007eab251854a893a96e80e1cd8c071d2983299f8d0a5eb \
+                    size    53237668
+
+# MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
+# GitHub requires; download with MacPorts' curl instead.
+depends_fetch-append port:curl
+fetch {
+    set f ${distpath}/${distname}${extract.suffix}
+    if {![file exists ${f}]} {
+        file mkdir ${distpath}
+        system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${f}.part] [shellescape [lindex ${master_sites} 0]${distname}${extract.suffix}]"
+        file rename -force ${f}.part ${f}
+    }
+}
+
+# Prebuilt for /opt/local (rustc loads libLLVM from the llvm-22 port by path).
+pre-fetch {
+    if {${prefix} ne "/opt/local"} {
+        return -code error "${name} is prebuilt for the /opt/local prefix"
+    }
+}
+
+# libLLVM with the Mac OS X 10.5 object fixes (llvm-22 build 2: revision 3 here).
+depends_lib         path:libexec/llvm-22/lib/libLLVM.dylib:llvm-22 \
+                    port:libgcc15 port:legacy-support
+
+use_configure       no
+build {}
+
+destroot {
+    # The whole tree, then take out what the cargo port installs.
+    system -W ${worksrcpath}/opt/local "/usr/bin/tar cf - . | (cd [shellescape ${destroot}${prefix}] && /usr/bin/tar xpf -)"
+    foreach rel {bin/cargo lib/rustlib/manifest-cargo etc/bash_completion.d/cargo
+                 share/zsh/site-functions/_cargo lib/rustlib/install.log lib/rustlib/uninstall.sh} {
+        file delete -force ${destroot}${prefix}/${rel}
+    }
+    foreach f [glob -nocomplain ${destroot}${prefix}/share/man/man1/cargo*] {
+        file delete -force $f
+    }
+    file delete -force ${destroot}${prefix}/share/doc/cargo
+}
+
+livecheck.type      none

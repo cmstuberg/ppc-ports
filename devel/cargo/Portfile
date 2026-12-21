@@ -1,0 +1,70 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+# cargo for Mac OS X 10.5 PowerPC, from github.com/cmstuberg/rust-darwin-ppc:
+# prebuilt, from the same release archive as this overlay's rust port.
+
+PortSystem          1.0
+
+name                cargo
+version             1.94.1
+revision            0
+categories          devel
+license             {MIT Apache-2}
+maintainers         nomaintainer
+platforms           {darwin == 9}
+supported_archs     ppc
+homepage            https://doc.rust-lang.org/cargo/
+description         The Rust package manager for PowerPC Mac OS X (prebuilt)
+long_description    {*}${description}. Fetches from crates.io over HTTPS with \
+                    MacPorts curl and OpenSSL 3, with libgit2 built in.
+
+set ppc_build       1
+master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
+distname            rust-${version}-darwin9-ppc
+dist_subdir         rust-${version}/ppc${ppc_build}
+use_xz              yes
+extract.mkdir       yes
+checksums           rmd160  d1347e2971307354ce8b9362bfd0ceb154b5b7a9 \
+                    sha256  2a31bafafe691e7f9007eab251854a893a96e80e1cd8c071d2983299f8d0a5eb \
+                    size    53237668
+
+depends_fetch-append port:curl
+fetch {
+    set f ${distpath}/${distname}${extract.suffix}
+    if {![file exists ${f}]} {
+        file mkdir ${distpath}
+        system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${f}.part] [shellescape [lindex ${master_sites} 0]${distname}${extract.suffix}]"
+        file rename -force ${f}.part ${f}
+    }
+}
+
+pre-fetch {
+    if {${prefix} ne "/opt/local"} {
+        return -code error "${name} is prebuilt for the /opt/local prefix"
+    }
+}
+
+depends_lib         port:rust port:curl port:openssl3 port:libgcc15 port:legacy-support
+
+use_configure       no
+build {}
+
+destroot {
+    set s ${worksrcpath}/opt/local
+    xinstall -m 0755 ${s}/bin/cargo ${destroot}${prefix}/bin/cargo
+    foreach rel {etc/bash_completion.d/cargo share/zsh/site-functions/_cargo} {
+        if {[file exists ${s}/${rel}]} {
+            xinstall -d ${destroot}${prefix}/[file dirname ${rel}]
+            xinstall -m 0644 ${s}/${rel} ${destroot}${prefix}/${rel}
+        }
+    }
+    xinstall -d ${destroot}${prefix}/share/man/man1 ${destroot}${prefix}/share/doc/cargo
+    foreach f [glob -nocomplain ${s}/share/man/man1/cargo*] {
+        xinstall -m 0644 $f ${destroot}${prefix}/share/man/man1/
+    }
+    foreach f [glob -nocomplain ${s}/share/doc/cargo/*] {
+        xinstall -m 0644 $f ${destroot}${prefix}/share/doc/cargo/
+    }
+}
+
+livecheck.type      none
