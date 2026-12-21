@@ -9,7 +9,7 @@ PortSystem          1.0
 
 name                mlir-22
 version             22.1.8
-revision            1
+revision            2
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
@@ -22,15 +22,15 @@ long_description    {*}${description}: the Multi-Level IR compiler framework, \
 set llvm_version    22
 set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
 # The prebuilt MLIR part of the tree, from its own llvm-darwin-ppc release.
-set ppc_build       1
+set ppc_build       2
 master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/mlir-${version}-ppc${ppc_build}/
 distname            mlir-${version}-darwin9-ppc
 dist_subdir         mlir-${llvm_version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  625512be4ecac68d53eedecc855ad072a13bd368 \
-                    sha256  338e29e87892cd0bb32ac2a9553982224e19ede30a2e6d29fb3603a35431a99a \
-                    size    77877968
+checksums           rmd160  5f1ecf0acbe078a2b9f1484f1aaa553391ee3ea3 \
+                    sha256  0b7485b0f53b4111cd1c4bb4d3e114792aa1341c4c1e27ab3ebfb6bd733e76ec \
+                    size    77856056
 set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS

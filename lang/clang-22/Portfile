@@ -10,7 +10,7 @@ PortSystem          1.0
 
 name                clang-22
 version             22.1.8
-revision            1
+revision            2
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
@@ -24,15 +24,15 @@ set llvm_version    22
 set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
 # The prebuilt tree, from a llvm-darwin-ppc release. Both llvm-NN and clang-NN
 # use the same archive (one download, shared through dist_subdir).
-set ppc_build       1
+set ppc_build       2
 master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/llvm-${version}-ppc${ppc_build}/
 distname            llvm-${version}-darwin9-ppc
 dist_subdir         llvm-${llvm_version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  b051fbb1299024a7be7125f5fc5a720f0452e244 \
-                    sha256  0fd7960918aa879cb0f680326ac917ed4b654be3b2855ebcb1187c69080c11d1 \
-                    size    196312780
+checksums           rmd160  4b23de8f899a4941eccfb46f1ed5c879b1141e4d \
+                    sha256  c9227fe75d88c7e6afc14d43c3c6e9bcd5da749cc4ba2ec5f4ffaa33dee679c8 \
+                    size    196636144
 set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
