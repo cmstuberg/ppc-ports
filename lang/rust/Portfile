@@ -8,7 +8,7 @@
 PortSystem          1.0
 
 name                rust
-version             1.94.1
+version             1.100.1
 revision            0
 categories          lang devel
 license             {MIT Apache-2}
@@ -27,9 +27,9 @@ distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  d1347e2971307354ce8b9362bfd0ceb154b5b7a9 \
-                    sha256  2a31bafafe691e7f9007eab251854a893a96e80e1cd8c071d2983299f8d0a5eb \
-                    size    53237668
+checksums           rmd160  bdadfcea54e99372b1be62029979fa7b27beee0b \
+                    sha256  b47413abe08617cf00c936a6bf1cdfb851ad7e6ad4a49a1079a98c4cd2cbd0f1 \
+                    size    55110160
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
 # GitHub requires; download with MacPorts' curl instead.
