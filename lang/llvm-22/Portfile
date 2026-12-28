@@ -15,7 +15,7 @@ revision            3
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
-platforms           {darwin == 9}
+platforms           {darwin == 9.*}
 supported_archs     ppc
 description         LLVM 22 (Darwin PowerPC fork), prebuilt
 long_description    {*}${description}: libraries, headers and tools with the \

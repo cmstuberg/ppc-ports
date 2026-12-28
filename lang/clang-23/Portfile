@@ -14,7 +14,7 @@ revision            1
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
-platforms           {darwin == 9}
+platforms           {darwin == 9.*}
 supported_archs     ppc
 description         clang 23 (Darwin PowerPC fork), prebuilt
 long_description    {*}${description}: C, C++ and Objective-C compiler, \

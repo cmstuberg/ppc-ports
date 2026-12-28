@@ -1,0 +1,411 @@
+#!/usr/bin/perl
+# rustc-ppc-fixup: crate fixes for Rust on Mac OS X 10.5 PowerPC (powerpc-apple-darwin).
+#
+# Several common crates do not know 32-bit PowerPC Mac OS X yet (libc has no
+# machine context type for it, psm has no Mach-O assembly for it, ...). This
+# script holds the fixes, each behind cfg(target_arch = "powerpc"), so they
+# change nothing for other targets, and applies them two ways:
+#
+#   As cargo's RUSTC_WRAPPER (the ppc-ports cargo sets it): before rustc
+#   compiles a crate on the list below, or its build script, the fix is made
+#   to that copy of the crate in place (crates.io, vendored or git), then rustc
+#   runs unchanged. Lock files are left alone, so --frozen and vendored builds
+#   work. An inner wrapper (sccache, ...) is kept: CARGO_PPC_INNER_RUSTC_WRAPPER.
+#
+#   rustc-ppc-fixup --fix-vendor DIR: fix every crate under DIR (a Rust source
+#   tree's vendor/ directory), and report what changed.
+#
+# Vendored copies keep their .cargo-checksum.json current. Set
+# CARGO_PPC_FIXUP_VERBOSE=1 to log each fix to stderr.
+#
+# From github.com/cmstuberg/rust-darwin-ppc (MIT or Apache-2.0).
+use strict;
+use warnings;
+use File::Basename qw(dirname basename);
+use Cwd qw(abs_path);
+
+my $HERE = dirname(abs_path($0));
+my $VERBOSE = $ENV{CARGO_PPC_FIXUP_VERBOSE} ? 1 : 0;
+
+my %FIX;
+
+sub main {
+if (@ARGV >= 2 && $ARGV[0] eq '--fix-vendor') {
+    my $vendor = $ARGV[1];
+    opendir(my $dh, $vendor) or die "rustc-ppc-fixup: $vendor: $!\n";
+    for my $e (sort readdir $dh) {
+        next if $e =~ /^\./ || !-f "$vendor/$e/Cargo.toml";
+        my @did = fix_crate("$vendor/$e");
+        printf("patched %-32s %s\n", $e, join(' ', @did)) if @did;
+    }
+    exit 0;
+}
+
+# --- RUSTC_WRAPPER mode: ARGV is rustc and its arguments
+my @args = @ARGV;
+die "rustc-ppc-fixup: run by cargo as RUSTC_WRAPPER, or --fix-vendor DIR\n" unless @args;
+for my $a (@args[1 .. $#args]) {
+    next unless $a =~ /\.rs$/ && $a !~ /^-/ && -f $a;    # the crate's root source file
+    my $root = crate_root($a);
+    fix_crate($root) if defined $root;
+    last;
+}
+my $inner = $ENV{CARGO_PPC_INNER_RUSTC_WRAPPER};
+if (defined $inner && $inner ne '') { exec($inner, @args) or die "rustc-ppc-fixup: exec $inner: $!\n"; }
+exec(@args) or die "rustc-ppc-fixup: exec $args[0]: $!\n";
+}
+
+# the nearest directory above the source file with a Cargo.toml
+sub crate_root {
+    my ($f) = @_;
+    my $d = dirname($f);
+    for (1 .. 6) {
+        return $d if -f "$d/Cargo.toml";
+        my $up = dirname($d);
+        last if $up eq $d;
+        $d = $up;
+    }
+    return undef;
+}
+
+sub package_name {
+    my ($dir) = @_;
+    open(my $f, '<', "$dir/Cargo.toml") or return '';
+    my $in = 0;
+    while (my $l = <$f>) {
+        if ($l =~ /^\s*\[(.*?)\]\s*$/) { $in = ($1 eq 'package'); next; }
+        return $1 if $in && $l =~ /^\s*name\s*=\s*"([^"]+)"/;
+    }
+    return '';
+}
+
+# ---------------------------------------------------------------- the fixes
+
+sub fix_crate {
+    my ($dir) = @_;
+    my $name = package_name($dir);
+    my $fix = $FIX{$name} or return ();
+    # one process at a time per crate copy (cargo runs rustc in parallel)
+    my $lock = "$dir/.ppc-fixup.lock";
+    my $tries = 0;
+    until (mkdir $lock) {
+        if (++$tries > 300) { rmdir $lock; last; }    # stale lock: take it over
+        select(undef, undef, undef, 0.2);
+    }
+    my $c = { dir => $dir, name => $name, changed => {}, touched => {} };
+    eval { $fix->($c); 1 } or warn "rustc-ppc-fixup: $name: $@";
+    checksums($c) if %{$c->{touched}} && -f "$dir/.cargo-checksum.json";
+    rmdir $lock;
+    my @did = sort keys %{$c->{changed}};
+    print STDERR "rustc-ppc-fixup: $name (" . basename($dir) . "): " . join(' ', @did) . "\n" if $VERBOSE && @did;
+    return @did;
+}
+
+sub slurp {
+    my ($p) = @_;
+    open(my $f, '<', $p) or return undef;
+    local $/; my $s = <$f>; close $f;
+    return $s;
+}
+
+sub spew {
+    my ($p, $s) = @_;
+    open(my $w, '>', "$p.ppc-new") or die "$p: $!\n";
+    print $w $s;
+    close $w or die "$p: $!\n";
+    rename("$p.ppc-new", $p) or die "$p: $!\n";
+}
+
+# replace OLD (found exactly once) with NEW, unless NEW is there already
+sub edit {
+    my ($c, $rel, $old, $new) = @_;
+    my $p = "$c->{dir}/$rel";
+    my $s = slurp($p);
+    return 0 unless defined $s;
+    if (index($s, $new) >= 0) { $c->{touched}{$rel} = 1; return 0; }
+    my $at = index($s, $old);
+    if ($at < 0 || index($s, $old, $at + 1) >= 0) {
+        print STDERR "rustc-ppc-fixup: $c->{name}: no single match in $rel (a newer version may not need it)\n" if $VERBOSE;
+        return 0;
+    }
+    substr($s, $at, length($old)) = $new;
+    spew($p, $s);
+    $c->{changed}{$rel} = $c->{touched}{$rel} = 1;
+    return 1;
+}
+
+# replace every OLD with NEW
+sub edit_all {
+    my ($c, $rel, $old, $new) = @_;
+    my $p = "$c->{dir}/$rel";
+    my $s = slurp($p);
+    return 0 unless defined $s;
+    my $t = $s;
+    my $n = 0;
+    my $at = 0;
+    while (($at = index($t, $old, $at)) >= 0) {
+        substr($t, $at, length($old)) = $new;
+        $at += length($new);
+        $n++;
+    }
+    $c->{touched}{$rel} = 1 if index($t, $new) >= 0;
+    return 0 unless $n;
+    spew($p, $t);
+    $c->{changed}{$rel} = 1;
+    return 1;
+}
+
+sub write_file {
+    my ($c, $rel, $text) = @_;
+    my $p = "$c->{dir}/$rel";
+    my $s = slurp($p);
+    $c->{touched}{$rel} = 1;
+    return 0 if defined $s && $s eq $text;
+    my $d = dirname($p);
+    unless (-d $d) { require File::Path; File::Path::mkpath($d); }
+    spew($p, $text);
+    $c->{changed}{$rel} = 1;
+    return 1;
+}
+
+sub checksums {
+    my ($c) = @_;
+    my $cj = "$c->{dir}/.cargo-checksum.json";
+    my $s = slurp($cj);
+    return unless defined $s;
+    for my $rel (keys %{$c->{touched}}) {
+        my $p = "$c->{dir}/$rel";
+        my $out = `/usr/bin/openssl dgst -sha256 < '$p'`;
+        my ($h) = $out =~ /([0-9a-f]{64})/ or next;
+        # (cargo writes this file compact; other tools may add spaces)
+        if ($s =~ /"\Q$rel\E"\s*:\s*"[0-9a-f]{64}"/) {
+            $s =~ s/("\Q$rel\E"\s*:\s*")[0-9a-f]{64}(")/$1$h$2/;
+        } else {
+            $s =~ s/("files"\s*:\s*\{)/$1"$rel":"$h",/;
+        }
+    }
+    spew($cj, $s);
+}
+
+# object: big-endian Mach-O relocations had r_symbolnum shifted the wrong way
+$FIX{object} = sub {
+    my ($c) = @_;
+    edit($c, "src/macho.rs", "                self.r_symbolnum >> 8\n",
+         "                (self.r_symbolnum & 0x00ff_ffff) << 8\n");
+};
+
+# libc: mcontext_t for 32-bit PowerPC Apple (since about 0.2.17x its macOS code
+# needs one per architecture; submitted upstream as rust-lang/libc#5863)
+$FIX{libc} = sub {
+    my ($c) = @_;
+    return unless -d "$c->{dir}/src/new/apple/xnu";
+    edit($c, "src/new/apple/xnu/mod.rs", "pub(crate) mod mach;",
+         "/// Directory: `ppc/` (Mac OS X 10.5 and earlier)\n#[cfg(target_arch = \"powerpc\")]\n"
+       . "pub(crate) mod ppc {\n    pub(crate) mod _mcontext;\n}\n\npub(crate) mod mach;");
+    edit($c, "src/new/apple/xnu/machine/_mcontext.rs",
+         "        pub use crate::arm::_mcontext::*;\n    } else {",
+         "        pub use crate::arm::_mcontext::*;\n    } else if #[cfg(target_arch = \"powerpc\")] {\n"
+       . "        pub use crate::ppc::_mcontext::*;\n    } else {");
+    write_file($c, "src/new/apple/xnu/ppc/_mcontext.rs", <<'RS');
+//! Header: `ppc/_structs.h` and `mach/ppc/_structs.h` (32-bit; Mac OS X 10.5, the last
+//! release for PowerPC)
+//!
+//! <https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/bsd/ppc/_structs.h>
+//! <https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/osfmk/mach/ppc/_structs.h>
+
+s! {
+    pub struct __darwin_ppc_exception_state {
+        pub __dar: crate::c_ulong,
+        pub __dsisr: crate::c_ulong,
+        pub __exception: crate::c_ulong,
+        pub __pad0: crate::c_ulong,
+        pub __pad1: [crate::c_ulong; 4],
+    }
+
+    pub struct __darwin_ppc_thread_state {
+        pub __srr0: crate::c_uint,
+        pub __srr1: crate::c_uint,
+        pub __r: [crate::c_uint; 32],
+        pub __cr: crate::c_uint,
+        pub __xer: crate::c_uint,
+        pub __lr: crate::c_uint,
+        pub __ctr: crate::c_uint,
+        pub __mq: crate::c_uint,
+        pub __vrsave: crate::c_uint,
+    }
+
+    pub struct __darwin_ppc_float_state {
+        /// The 32 FPRs as raw IEEE 754 bit patterns (keeps the struct `Eq`/`Hash`).
+        pub __fpregs: [u64; 32],
+        pub __fpscr_pad: crate::c_uint,
+        pub __fpscr: crate::c_uint,
+    }
+
+    pub struct __darwin_ppc_vector_state {
+        pub __save_vr: [[crate::c_ulong; 4]; 32],
+        pub __save_vscr: [crate::c_ulong; 4],
+        pub __save_pad5: [crate::c_uint; 4],
+        pub __save_vrvalid: crate::c_uint,
+        pub __save_pad6: [crate::c_uint; 7],
+    }
+
+    pub struct __darwin_mcontext {
+        pub __es: __darwin_ppc_exception_state,
+        pub __ss: __darwin_ppc_thread_state,
+        pub __fs: __darwin_ppc_float_state,
+        pub __vs: __darwin_ppc_vector_state,
+    }
+}
+
+pub type mcontext_t = *mut __darwin_mcontext;
+RS
+};
+
+# ar_archive_writer: big-endian BSD symbol table for big-endian Mach-O members
+$FIX{ar_archive_writer} = sub {
+    my ($c) = @_;
+    my $rel = "src/archive_writer.rs";
+    edit($c, $rel, "use crate::math_extras::align_to_power_of2;\n",
+         "use crate::math_extras::align_to_power_of2;\n\nthread_local! {\n"
+       . "    /// The BSD/Darwin symbol table is little-endian on today's Macs, but an\n"
+       . "    /// archive of big-endian (PowerPC) Mach-O objects needs it big-endian, as\n"
+       . "    /// Apple's ranlib writes it and ld64 on Mac OS X 10.5 reads it.\n"
+       . "    static BSD_BIG_ENDIAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };\n}\n\n"
+       . "struct BsdEndianGuard;\nimpl Drop for BsdEndianGuard {\n    fn drop(&mut self) {\n"
+       . "        BSD_BIG_ENDIAN.with(|c| c.set(false));\n    }\n}\n\n"
+       . "fn bsd_little_endian(kind: ArchiveKind) -> bool {\n"
+       . "    is_bsd_like(kind) && !BSD_BIG_ENDIAN.with(|c| c.get())\n}\n");
+    edit($c, $rel, "        w.write_all(&if is_bsd_like(kind) {\n            u64::to_le_bytes(val)",
+         "        w.write_all(&if bsd_little_endian(kind) {\n            u64::to_le_bytes(val)");
+    edit($c, $rel, "        w.write_all(&if is_bsd_like(kind) {\n            u32::to_le_bytes(u32::try_from(val).unwrap())",
+         "        w.write_all(&if bsd_little_endian(kind) {\n            u32::to_le_bytes(u32::try_from(val).unwrap())");
+    edit($c, $rel, "        \"Only the gnu format has a thin mode\"\n    );\n",
+         "        \"Only the gnu format has a thin mode\"\n    );\n\n"
+       . "    let big_endian_macho = is_darwin(kind)\n        && new_members.iter().any(|m| {\n"
+       . "            let b = (*m.buf).as_ref();\n"
+       . "            b.starts_with(&[0xFE, 0xED, 0xFA, 0xCE]) || b.starts_with(&[0xFE, 0xED, 0xFA, 0xCF])\n"
+       . "        });\n    BSD_BIG_ENDIAN.with(|c| c.set(big_endian_macho));\n"
+       . "    let _bsd_endian_guard = BsdEndianGuard;\n");
+};
+
+# psm: Mach-O assembly for 32-bit PowerPC (its powerpc32.s is ELF)
+$FIX{psm} = sub {
+    my ($c) = @_;
+    my $asm = slurp("$HERE/psm-powerpc32_darwin.s");
+    die "missing $HERE/psm-powerpc32_darwin.s\n" unless defined $asm;
+    write_file($c, "src/arch/powerpc32_darwin.s", $asm);
+    edit($c, "build.rs", "        (\"powerpc\", _, _, _) => Some((\"src/arch/powerpc32.s\", true)),",
+         "        (\"powerpc\", _, \"macos\", _) => Some((\"src/arch/powerpc32_darwin.s\", true)),\n"
+       . "        (\"powerpc\", _, _, _) => Some((\"src/arch/powerpc32.s\", true)),");
+};
+
+# objc2-encode: long double is 16 bytes (IBM double-double) on PowerPC Darwin
+$FIX{'objc2-encode'} = sub {
+    my ($c) = @_;
+    edit($c, "src/helper.rs",
+         "                all(target_arch = \"aarch64\", not(target_vendor = \"apple\")),\n            ))]\n            Self::LongDouble => Some(16),",
+         "                all(target_arch = \"aarch64\", not(target_vendor = \"apple\")),\n"
+       . "                // PowerPC Mac OS X: 128-bit IBM double-double.\n"
+       . "                all(target_arch = \"powerpc\", target_vendor = \"apple\"),\n            ))]\n            Self::LongDouble => Some(16),");
+};
+
+# objc2: struct returns use the _stret sends on PowerPC Darwin
+$FIX{objc2} = sub {
+    my ($c) = @_;
+    my $anchor = "    #[cfg(target_arch = \"x86_64\")]\n    /// If the size of an object is larger than two eightbytes, it has class";
+    edit($c, "src/runtime/message_receiver.rs", $anchor, <<'RS' . $anchor);
+    #[cfg(target_arch = "powerpc")]
+    /// 32-bit PowerPC Darwin returns every aggregate through a hidden pointer
+    /// (stret); scalars, including `long long` and floating point, come back
+    /// in registers.
+    unsafe impl<T: EncodeReturn> MsgSendFn for T {
+        const MSG_SEND: Imp = {
+            if let Encoding::Struct(..) | Encoding::Union(..) | Encoding::Array(..) =
+                T::ENCODING_RETURN
+            {
+                ffi::objc_msgSend_stret
+            } else {
+                ffi::objc_msgSend
+            }
+        };
+        const MSG_SEND_SUPER: Imp = {
+            if let Encoding::Struct(..) | Encoding::Union(..) | Encoding::Array(..) =
+                T::ENCODING_RETURN
+            {
+                ffi::objc_msgSendSuper_stret
+            } else {
+                ffi::objc_msgSendSuper
+            }
+        };
+    }
+
+RS
+};
+
+# ctrlc: no libdispatch on 10.5 PowerPC, use the generic unix implementation.
+# (Through cargo the dispatch2 dependency was resolved already: it is still
+# built, but nothing uses it.)
+$FIX{ctrlc} = sub {
+    my ($c) = @_;
+    edit($c, "Cargo.toml", "[target.'cfg(target_vendor = \"apple\")'.dependencies.dispatch2]",
+         "[target.'cfg(all(target_vendor = \"apple\", not(target_arch = \"powerpc\")))'.dependencies.dispatch2]");
+    my $rel = "src/platform/unix/mod.rs";
+    my $s = slurp("$c->{dir}/$rel");
+    return unless defined $s;
+    return if index($s, 'not(target_arch = "powerpc")') >= 0 && ($c->{touched}{$rel} = 1);
+    edit_all($c, $rel, '#[cfg(not(target_vendor = "apple"))]', '#[cfg(not(all(target_vendor = "apple", not(target_arch = "powerpc"))))]');
+    edit_all($c, $rel, '#[cfg(target_vendor = "apple")]', '#[cfg(all(target_vendor = "apple", not(target_arch = "powerpc")))]');
+};
+
+# curl: ld64-97 rejects a named symbol in a constructor section; init on first use
+$FIX{curl} = sub {
+    my ($c) = @_;
+    edit($c, "src/lib.rs", "#[cfg_attr(target_os = \"macos\", link_section = \"__DATA,__mod_init_func\")]",
+         "#[cfg_attr(all(target_os = \"macos\", not(target_arch = \"powerpc\")), link_section = \"__DATA,__mod_init_func\")]\n"
+       . "// (Mac OS X 10.5 PowerPC: ld64-97 rejects a named symbol in a constructor\n"
+       . "// section, so there it is a plain static and `init` runs on first use.)");
+};
+
+# libgit2-sys: TLS through OpenSSL on PowerPC (its SecureTransport code needs 10.8)
+$FIX{'libgit2-sys'} = sub {
+    my ($c) = @_;
+    edit($c, "build.rs", "        } else if target.contains(\"apple\") {\n            features.push_str(\"#define GIT_SECURE_TRANSPORT 1\\n\");",
+         "        } else if target.contains(\"apple\") && !target.starts_with(\"powerpc\") {\n"
+       . "            // (Mac OS X 10.5 PowerPC lacks the SecureTransport API libgit2 uses,\n"
+       . "            // 10.8+: it takes the OpenSSL path below.)\n"
+       . "            features.push_str(\"#define GIT_SECURE_TRANSPORT 1\\n\");");
+};
+
+# os_info: no Foundation on 10.5 (10.10+ API, 10.7 runtime calls): sw_vers.
+# (Through cargo, objc2-foundation was resolved already: built, but unused.)
+$FIX{os_info} = sub {
+    my ($c) = @_;
+    my $toml = slurp("$c->{dir}/Cargo.toml");
+    return unless defined $toml && index($toml, 'objc2-foundation') >= 0;
+    edit($c, "Cargo.toml", "[target.'cfg(target_os = \"macos\")'.dependencies.objc2-foundation]",
+         "[target.'cfg(all(target_os = \"macos\", not(target_arch = \"powerpc\")))'.dependencies.objc2-foundation]");
+    edit($c, "src/macos/mod.rs", "#[allow(unsafe_code)]\nfn product_version_from_file() -> Option<String> {",
+         "// Mac OS X 10.5 (PowerPC) lacks the Foundation API used here (10.10+) and the\n"
+       . "// Objective-C runtime calls objc2 makes (10.7+): it asks `sw_vers` instead.\n"
+       . "#[cfg(not(target_arch = \"powerpc\"))]\n#[allow(unsafe_code)]\nfn product_version_from_file() -> Option<String> {");
+    edit($c, "src/macos/mod.rs", "fn product_version() -> Option<String> {\n    if let Some(version) = product_version_from_file() {",
+         "fn product_version() -> Option<String> {\n    #[cfg(not(target_arch = \"powerpc\"))]\n    if let Some(version) = product_version_from_file() {");
+};
+
+# cargo-util: no CFURLSetResourcePropertyForKey (10.6+)
+$FIX{'cargo-util'} = sub {
+    my ($c) = @_;
+    my $rel = "src/paths.rs";
+    for my $fn ("exclude_from_time_machine_and_cloud_sync", "exclude_from_time_machine") {
+        my $o = "#[cfg(not(target_os = \"macos\"))]\nfn $fn(_: &Path) {}";
+        next unless index(slurp("$c->{dir}/$rel") || '', $o) >= 0;
+        edit($c, $rel, $o, "// Mac OS X 10.5 (PowerPC) has no CFURLSetResourcePropertyForKey (10.6+).\n"
+                         . "#[cfg(not(all(target_os = \"macos\", not(target_arch = \"powerpc\"))))]\nfn $fn(_: &Path) {}");
+        edit($c, $rel, "#[cfg(target_os = \"macos\")]\n/// Marks files",
+             "#[cfg(all(target_os = \"macos\", not(target_arch = \"powerpc\")))]\n/// Marks files");
+        last;
+    }
+    $c->{touched}{$rel} = 1 if index(slurp("$c->{dir}/$rel") || '', 'not(target_arch = "powerpc")') >= 0;
+};
+
+main();

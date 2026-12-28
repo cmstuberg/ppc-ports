@@ -14,7 +14,7 @@ revision            0
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
-platforms           {darwin == 9}
+platforms           {darwin == 9.*}
 supported_archs     noarch
 description         OpenCL library
 long_description    libclc is an implementation of the library requirements \

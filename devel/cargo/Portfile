@@ -3,55 +3,47 @@
 # cargo for Mac OS X 10.5 PowerPC, from github.com/cmstuberg/rust-darwin-ppc:
 # prebuilt, from the same release archive as this overlay's rust port.
 #
-# Crates from crates.io bring their own libc, which does not know
-# powerpc-apple-darwin (no machine context type for 32-bit PowerPC since about
-# libc 0.2.17x). This port installs libc from crates.io with that added, and a
-# cargo wrapper that substitutes it ([patch.crates-io]) in every build. A
-# project whose Cargo.lock pins an older libc may need `cargo update -p libc`.
+# Some common crates do not know 32-bit PowerPC Mac OS X yet: libc has no
+# machine context type for it (since about libc 0.2.17x; submitted upstream as
+# rust-lang/libc#5863), psm has no Mach-O assembly, and a few call APIs newer
+# than 10.5. The cargo installed here sets RUSTC_WRAPPER to rustc-ppc-fixup
+# (from rust-darwin-ppc), which makes those fixes, each behind
+# cfg(target_arch = "powerpc"), to whichever copy of the crate it is about to
+# compile (crates.io, vendored or git), in place. Lock files are left alone, so
+# --frozen and MacPorts' vendored builds work unchanged.
 
 PortSystem          1.0
 
 name                cargo
 version             1.100.1
-revision            0
+revision            3
 categories          devel
 license             {MIT Apache-2}
 maintainers         nomaintainer
-platforms           {darwin == 9}
+platforms           {darwin == 9.*}
 supported_archs     ppc
 homepage            https://doc.rust-lang.org/cargo/
 description         The Rust package manager for PowerPC Mac OS X (prebuilt)
 long_description    {*}${description}. Fetches from crates.io over HTTPS with \
                     MacPorts curl and OpenSSL 3, with libgit2 built in.
 
-set ppc_build       1
-set libc_version    0.2.191
+set ppc_build       3
 master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
 distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-set libc_crate      libc-${libc_version}.crate
-distfiles           ${distname}${extract.suffix} ${libc_crate}
-extract.only        ${distname}${extract.suffix}
-checksums           ${distname}${extract.suffix} \
-                    rmd160  bdadfcea54e99372b1be62029979fa7b27beee0b \
-                    sha256  b47413abe08617cf00c936a6bf1cdfb851ad7e6ad4a49a1079a98c4cd2cbd0f1 \
-                    size    55110160 \
-                    ${libc_crate} \
-                    rmd160  9b0657dbd3a4bfb0896385632866983aefb64c58 \
-                    sha256  65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a \
-                    size    855401
+checksums           rmd160  2bece0f109e7c0ac652c3dad9783b5b1e948db6a \
+                    sha256  8d8a762c939224afe2198c1c42a05c49aed25ad7fc12b92aa8ef4c57234eccb2 \
+                    size    55052868
 
 depends_fetch-append port:curl
 fetch {
-    file mkdir ${distpath}
-    foreach {f url} [list ${distname}${extract.suffix} [lindex ${master_sites} 0]${distname}${extract.suffix} \
-                         ${libc_crate} https://static.crates.io/crates/libc/${libc_crate}] {
-        if {![file exists ${distpath}/${f}]} {
-            system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${distpath}/${f}.part] [shellescape ${url}]"
-            file rename -force ${distpath}/${f}.part ${distpath}/${f}
-        }
+    set f ${distpath}/${distname}${extract.suffix}
+    if {![file exists ${f}]} {
+        file mkdir ${distpath}
+        system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${f}.part] [shellescape [lindex ${master_sites} 0]${distname}${extract.suffix}]"
+        file rename -force ${f}.part ${f}
     }
 }
 
@@ -61,14 +53,6 @@ pre-fetch {
     }
 }
 
-post-extract {
-    system -W ${workpath} "/usr/bin/tar xzf [shellescape ${distpath}/${libc_crate}]"
-}
-
-patch.dir           ${workpath}/libc-${libc_version}
-patch.pre_args      -p1
-patchfiles          patch-libc-${libc_version}-powerpc-apple-darwin.diff
-
 depends_lib         port:rust port:curl port:openssl3 port:libgcc15 port:legacy-support
 
 use_configure       no
@@ -76,17 +60,22 @@ build {}
 
 destroot {
     set s ${worksrcpath}/opt/local
-    set share ${prefix}/share/cargo-ppc
-    xinstall -d ${destroot}${prefix}/libexec/cargo-ppc ${destroot}${share}
-    xinstall -m 0755 ${s}/bin/cargo ${destroot}${prefix}/libexec/cargo-ppc/cargo
-    # libc with powerpc-apple-darwin
-    file copy ${workpath}/libc-${libc_version} ${destroot}${share}/libc
-    # the cargo users run: substitutes that libc in every build
+    set lx ${prefix}/libexec/cargo-ppc
+    xinstall -d ${destroot}${lx}
+    xinstall -m 0755 ${s}/bin/cargo ${destroot}${lx}/cargo
+    xinstall -m 0755 ${filespath}/rustc-ppc-fixup ${destroot}${lx}/rustc-ppc-fixup
+    xinstall -m 0644 ${filespath}/psm-powerpc32_darwin.s ${destroot}${lx}/psm-powerpc32_darwin.s
+    # the cargo users run: every rustc call goes through rustc-ppc-fixup
+    # (an existing RUSTC_WRAPPER, such as sccache, is kept and run by it)
     set w [open ${destroot}${prefix}/bin/cargo w]
     puts $w "#!/bin/sh"
-    puts $w "# cargo for PowerPC Mac OS X: builds with a libc that knows powerpc-apple-darwin"
-    puts $w "# (see the ppc-ports cargo port)."
-    puts $w "exec ${prefix}/libexec/cargo-ppc/cargo --config 'patch.crates-io.libc.path=\"${share}/libc\"' \"\$@\""
+    puts $w "# cargo for PowerPC Mac OS X: compiles crates with powerpc-apple-darwin fixes"
+    puts $w "# added (see the ppc-ports cargo port and ${lx}/rustc-ppc-fixup)."
+    puts $w "if \[ -n \"\$RUSTC_WRAPPER\" \] && \[ \"\$RUSTC_WRAPPER\" != ${lx}/rustc-ppc-fixup \]; then"
+    puts $w "    CARGO_PPC_INNER_RUSTC_WRAPPER=\$RUSTC_WRAPPER; export CARGO_PPC_INNER_RUSTC_WRAPPER"
+    puts $w "fi"
+    puts $w "RUSTC_WRAPPER=${lx}/rustc-ppc-fixup; export RUSTC_WRAPPER"
+    puts $w "exec ${lx}/cargo \"\$@\""
     close $w
     file attributes ${destroot}${prefix}/bin/cargo -permissions 0755
     foreach rel {etc/bash_completion.d/cargo share/zsh/site-functions/_cargo} {

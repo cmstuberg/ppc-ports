@@ -1,0 +1,57 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+# The Rust standard library source for Mac OS X 10.5 PowerPC, with the
+# powerpc-apple-darwin patches of github.com/cmstuberg/rust-darwin-ppc: for
+# ports that rebuild std from source (cargo -Zbuild-std), as MacPorts' own
+# rust-src subport provides. Installed where rustc looks for it.
+
+PortSystem          1.0
+
+name                rust-src
+version             1.100.1
+revision            1
+categories          lang devel
+license             {MIT Apache-2}
+maintainers         nomaintainer
+platforms           {darwin == 9.*}
+supported_archs     noarch
+homepage            https://www.rust-lang.org
+description         Rust standard library source for PowerPC Mac OS X
+long_description    {*}${description}, matching this overlay's rust port.
+
+set ppc_build       2
+master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
+distname            rust-src-${version}-darwin9-ppc
+dist_subdir         rust-${version}/ppc${ppc_build}
+use_xz              yes
+extract.mkdir       yes
+checksums           rmd160  f57b2c4c5d17863b044089641c44090558c58f0c \
+                    sha256  bf7bb020d7a43006567722b23a6761876452c9f8f317d993719a1a885c837470 \
+                    size    6295248
+
+depends_fetch-append port:curl
+fetch {
+    set f ${distpath}/${distname}${extract.suffix}
+    if {![file exists ${f}]} {
+        file mkdir ${distpath}
+        system "${prefix}/bin/curl -fL --retry 3 -o [shellescape ${f}.part] [shellescape [lindex ${master_sites} 0]${distname}${extract.suffix}]"
+        file rename -force ${f}.part ${f}
+    }
+}
+
+pre-fetch {
+    if {${prefix} ne "/opt/local"} {
+        return -code error "${name} is prebuilt for the /opt/local prefix"
+    }
+}
+
+depends_run         port:rust
+
+use_configure       no
+build {}
+
+destroot {
+    system -W ${worksrcpath}/opt/local "/usr/bin/tar cf - . | (cd [shellescape ${destroot}${prefix}] && /usr/bin/tar xpf -)"
+}
+
+livecheck.type      none

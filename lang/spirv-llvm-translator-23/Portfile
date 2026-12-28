@@ -14,7 +14,7 @@ revision            1
 categories          lang
 license             NCSA
 maintainers         nomaintainer
-platforms           {darwin == 9}
+platforms           {darwin == 9.*}
 homepage            https://github.com/KhronosGroup/SPIRV-LLVM-Translator
 description         LLVM/SPIR-V Bi-Directional Translator
 long_description    A library and tool for translation between LLVM IR and \
