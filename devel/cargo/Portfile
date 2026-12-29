@@ -16,7 +16,7 @@ PortSystem          1.0
 
 name                cargo
 version             1.100.1
-revision            3
+revision            4
 categories          devel
 license             {MIT Apache-2}
 maintainers         nomaintainer
@@ -27,15 +27,15 @@ description         The Rust package manager for PowerPC Mac OS X (prebuilt)
 long_description    {*}${description}. Fetches from crates.io over HTTPS with \
                     MacPorts curl and OpenSSL 3, with libgit2 built in.
 
-set ppc_build       3
+set ppc_build       4
 master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
 distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  2bece0f109e7c0ac652c3dad9783b5b1e948db6a \
-                    sha256  8d8a762c939224afe2198c1c42a05c49aed25ad7fc12b92aa8ef4c57234eccb2 \
-                    size    55052868
+checksums           rmd160  deb2e1e2be9e9752c2c80829d025ffba7d3405e0 \
+                    sha256  8f809411212ba5d7ea33efd8d185d61b6f2a5487919fd2c8214d5e934d054bdc \
+                    size    55100788
 
 depends_fetch-append port:curl
 fetch {

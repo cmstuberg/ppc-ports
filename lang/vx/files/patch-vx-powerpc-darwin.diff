@@ -1,0 +1,191 @@
+--- build.rs.orig
++++ build.rs
+@@ -157,8 +157,9 @@
+     println!("cargo:rerun-if-changed=runtime/vx_host_call.h");
+     println!("cargo:rerun-if-changed=include/vx_hardware_runtime.h");
+ 
+-    // Check if we're on macOS
+-    if cfg!(target_os = "macos") {
++    // Check if we're on macOS (with Metal, CoreML and the Neural Engine: not
++    // Mac OS X 10.5 on PowerPC, which takes the portable CPU backend below)
++    if cfg!(all(target_os = "macos", not(target_arch = "powerpc"))) {
+         println!("cargo:rerun-if-changed=runtime/npu_dispatch.mm");
+         println!("cargo:rerun-if-changed=runtime/npu_dispatch.h");
+         println!("cargo:rerun-if-changed=scripts/tools/generate_ane_primitives.py");
+@@ -478,6 +479,15 @@
+             lib_shared_path.to_str().unwrap(),
+         ]);
+         clang_shared_cmd.args(&cxxflags);
++        // On Mac OS X (PowerPC comes this way) the library is named by @rpath, as the
++        // Neural Engine one is: otherwise it records this OUT_DIR, and programs vxc
++        // links look for the build machine's directory.
++        if cfg!(target_os = "macos") {
++            clang_shared_cmd.arg(format!(
++                "-Wl,-install_name,@rpath/{}",
++                lib_shared_path.file_name().unwrap().to_str().unwrap()
++            ));
++        }
+ 
+         if let Some((root, libdir)) = &cuda {
+             // A program's own `extern` may name a cuBLAS or CUDA runtime entry point, so the
+--- src/plugin/mod.rs.orig
++++ src/plugin/mod.rs
+@@ -13,7 +13,7 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
+-#[cfg(target_os = "macos")]
++#[cfg(all(target_os = "macos", not(target_arch = "powerpc")))]
+ pub mod apple_npe;
+ 
+ pub mod hardware_trait;
+@@ -31,9 +31,9 @@
+ static BUILTIN_PLUGINS: LazyLock<PluginRegistry> = LazyLock::new(|| {
+     // A platform with no built-in plugin registers nothing, so the binding is never
+     // mutated there and `mut` alone would be a warning.
+-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
++    #[cfg_attr(not(all(target_os = "macos", not(target_arch = "powerpc"))), allow(unused_mut))]
+     let mut registry = PluginRegistry::new();
+-    #[cfg(target_os = "macos")]
++    #[cfg(all(target_os = "macos", not(target_arch = "powerpc")))]
+     registry.register(Arc::new(apple_npe::AppleNPEPlugin));
+     registry
+ });
+@@ -45,7 +45,7 @@
+     BUILTIN_PLUGINS.get(topology_id)
+ }
+ 
+-#[cfg(all(test, target_os = "macos"))]
++#[cfg(all(test, all(target_os = "macos", not(target_arch = "powerpc"))))]
+ mod tests {
+     use super::*;
+ 
+--- runtime/host_dispatch_common.h.orig
++++ runtime/host_dispatch_common.h
+@@ -451,7 +451,13 @@
+   // alignment; the caller only ever addresses the bytes it asked for.
+   size_t rounded =
+       (bytes + VX_BACKEND_ALIGN - 1) & ~(size_t)(VX_BACKEND_ALIGN - 1);
++#if defined(__APPLE__) && defined(__ppc__) && VX_BACKEND_ALIGN <= 16
++  /* Mac OS X 10.5 has no aligned_alloc (10.15+); its malloc returns memory
++     aligned to 16 bytes, which is what this backend asks for. */
++  void *ptr = malloc(rounded);
++#else
+   void *ptr = aligned_alloc(VX_BACKEND_ALIGN, rounded);
++#endif
+   if (!ptr) {
+     fprintf(stderr,
+             "[Vx " VX_BACKEND_NAME "] FATAL: out of memory for %zu bytes\n",
+--- stdlib/rust_core/src/ffi/rt.rs.orig
++++ stdlib/rust_core/src/ffi/rt.rs
+@@ -275,8 +275,27 @@
+ /// The generator's state. An atomic because a Vx program may fill buffers from
+ /// more than one thread, and a torn read here would be a data race rather than
+ /// merely a worse sequence.
++#[cfg(target_has_atomic = "64")]
+ static VX_RNG_STATE: std::sync::atomic::AtomicU64 =
+     std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
++/// Where there are no 64-bit atomics (32-bit PowerPC), a lock with the same
++/// two operations.
++#[cfg(not(target_has_atomic = "64"))]
++static VX_RNG_STATE: VxRngState = VxRngState(std::sync::Mutex::new(0x9E37_79B9_7F4A_7C15));
++#[cfg(not(target_has_atomic = "64"))]
++struct VxRngState(std::sync::Mutex<u64>);
++#[cfg(not(target_has_atomic = "64"))]
++impl VxRngState {
++    fn fetch_add(&self, v: u64, _: std::sync::atomic::Ordering) -> u64 {
++        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
++        let old = *s;
++        *s = old.wrapping_add(v);
++        old
++    }
++    fn store(&self, v: u64, _: std::sync::atomic::Ordering) {
++        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = v;
++    }
++}
+ 
+ /// One SplitMix64 step: advance the counter, then scramble the value taken.
+ fn vx_next_u64() -> u64 {
+--- src/intern_mode.rs.orig
++++ src/intern_mode.rs
+@@ -44,7 +44,29 @@
+ 
+ use crate::gid::TypeId;
+ use std::collections::HashMap;
+-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering}; // vx-lint: allow-atomic (eval-only, see below)
++use std::sync::atomic::{AtomicU8, Ordering}; // vx-lint: allow-atomic (eval-only, see below)
++#[cfg(target_has_atomic = "64")]
++use std::sync::atomic::AtomicU64; // vx-lint: allow-atomic (eval-only, see below)
++
++/// Where there are no 64-bit atomics (32-bit PowerPC): a lock with the operations
++/// the phase timers use.
++#[cfg(not(target_has_atomic = "64"))]
++struct AtomicU64(std::sync::Mutex<u64>);
++#[cfg(not(target_has_atomic = "64"))]
++impl AtomicU64 {
++    const fn new(v: u64) -> Self {
++        Self(std::sync::Mutex::new(v))
++    }
++    fn fetch_add(&self, v: u64, _: Ordering) -> u64 {
++        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
++        let old = *s;
++        *s = old.wrapping_add(v);
++        old
++    }
++    fn swap(&self, v: u64, _: Ordering) -> u64 {
++        std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), v)
++    }
++}
+ 
+ /// How a generic instantiation's identity is formed.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+--- src/codegen/mod.rs.orig
++++ src/codegen/mod.rs
+@@ -174,9 +174,16 @@
+ }
+ 
+ pub fn register_vx_passes() {
+-    unsafe {
+-        registerVxPassesC();
+-    }
++    // Once per process, with the upstream passes through melior's own once guard: MLIR
++    // refuses a pass or pipeline registered twice (in builds with assertions it aborts),
++    // and both `init_codegen_globals` and the driver's `backend_context` come here.
++    static ONCE: Once = Once::new();
++    ONCE.call_once(|| {
++        melior::utility::register_all_passes();
++        unsafe {
++            registerVxPassesC();
++        }
++    });
+ }
+ 
+ pub fn lower_to_llvm<'c>(context: &'c Context, module: &mut Module<'c>) -> Result<bool, String> {
+--- src/dialect/vx-opt.cpp.orig
++++ src/dialect/vx-opt.cpp
+@@ -39,8 +39,10 @@
+   // passes, so a pipeline naming an upstream pass --
+   // `promote-buffers-to-stack`, say -- had nothing to resolve it to. Register
+   // the upstream passes here too, exactly as `run_vx_opt` does, so the
+-  // pipelines in driver.rs and codegen/mod.rs can name any of them.
+-  mlir::registerAllPasses();
++  // pipelines in driver.rs and codegen/mod.rs can name any of them. (Its Rust
++  // caller, `register_vx_passes`, registers them through melior, which keeps
++  // that to once per process: a second `registerAllPasses` registers every
++  // pipeline twice, which MLIR built with assertions refuses.)
+   mlir::vx::registerVxPasses();
+ }
+ 
+--- macports/vx-wrapper.in.orig
++++ macports/vx-wrapper.in
+@@ -15,6 +15,10 @@
+ # MacPorts' clang has no default sysroot; without one, programs vxc links cannot find SDK libraries.
+ if [ -z "${SDKROOT:-}" ]; then
+     SDKROOT=$(/usr/bin/xcrun --show-sdk-path 2>/dev/null || true)
++    # (Mac OS X 10.5's xcrun has no --show-sdk-path: its SDK, from Xcode 3.1)
++    if [ -z "${SDKROOT}" ] && [ -d /Developer/SDKs/MacOSX10.5.sdk ]; then
++        SDKROOT=/Developer/SDKs/MacOSX10.5.sdk
++    fi
+     export SDKROOT
+ fi
+ export VX_DISPATCH_LIB="${VX_DISPATCH_LIB:-${VX_PREFIX}/lib/libvx_npu_dispatch.dylib}"

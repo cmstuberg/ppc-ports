@@ -392,6 +392,34 @@ $FIX{os_info} = sub {
          "fn product_version() -> Option<String> {\n    #[cfg(not(target_arch = \"powerpc\"))]\n    if let Some(version) = product_version_from_file() {");
 };
 
+# cc: C++ code built for Mac OS X 10.5 PowerPC links GCC's libstdc++ (cc 1.2)
+$FIX{cc} = sub {
+    my ($c) = @_;
+    edit($c, "src/lib.rs", "                    if target.env == \"msvc\" {\n                        Ok(None)\n                    } else if target.vendor == \"apple\"\n",
+         "                    if target.env == \"msvc\" {\n                        Ok(None)\n"
+       . "                    } else if target.vendor == \"apple\" && target.arch == \"powerpc\" {\n"
+       . "                        // Mac OS X 10.5 PowerPC: GCC's libstdc++ (it has no libc++)\n"
+       . "                        Ok(Some(Cow::Borrowed(Path::new(\"stdc++\"))))\n"
+       . "                    } else if target.vendor == \"apple\"\n");
+};
+
+# mlir-sys, tblgen: the C++ runtime of Mac OS X 10.5 is GCC's libstdc++ (no
+# libc++; LLVM there is built against libstdc++)
+$FIX{'mlir-sys'} = sub {
+    my ($c) = @_;
+    edit($c, "build.rs", "    } else if env::var(\"CARGO_CFG_TARGET_VENDOR\").ok()? == \"apple\" {\n        Some(\"c++\")",
+         "    } else if env::var(\"CARGO_CFG_TARGET_VENDOR\").ok()? == \"apple\"\n"
+       . "        // (Mac OS X 10.5 PowerPC: GCC's libstdc++, it has no libc++)\n"
+       . "        && env::var(\"CARGO_CFG_TARGET_ARCH\").ok()? != \"powerpc\"\n    {\n        Some(\"c++\")");
+};
+$FIX{tblgen} = sub {
+    my ($c) = @_;
+    edit($c, "build.rs", "    } else if cfg!(target_os = \"macos\") {\n        Some(\"c++\")",
+         "    } else if cfg!(target_os = \"macos\")\n"
+       . "        // (Mac OS X 10.5 PowerPC: GCC's libstdc++, it has no libc++)\n"
+       . "        && env::var(\"CARGO_CFG_TARGET_ARCH\").map_or(true, |a| a != \"powerpc\")\n    {\n        Some(\"c++\")");
+};
+
 # cargo-util: no CFURLSetResourcePropertyForKey (10.6+)
 $FIX{'cargo-util'} = sub {
     my ($c) = @_;
