@@ -16,7 +16,7 @@ PortSystem          1.0
 
 name                cargo
 version             1.100.1
-revision            4
+revision            11
 categories          devel
 license             {MIT Apache-2}
 maintainers         nomaintainer
@@ -27,15 +27,15 @@ description         The Rust package manager for PowerPC Mac OS X (prebuilt)
 long_description    {*}${description}. Fetches from crates.io over HTTPS with \
                     MacPorts curl and OpenSSL 3, with libgit2 built in.
 
-set ppc_build       4
+set ppc_build       5
 master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
 distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  deb2e1e2be9e9752c2c80829d025ffba7d3405e0 \
-                    sha256  8f809411212ba5d7ea33efd8d185d61b6f2a5487919fd2c8214d5e934d054bdc \
-                    size    55100788
+checksums           rmd160  84fce2a153e86b8c0c0b203b125a49653fd00391 \
+                    sha256  e2e31873c68c942924df56abfe2e724c9b946589d648dd81acf4cbc0574a64c8 \
+                    size    55097948
 
 depends_fetch-append port:curl
 fetch {
@@ -65,19 +65,10 @@ destroot {
     xinstall -m 0755 ${s}/bin/cargo ${destroot}${lx}/cargo
     xinstall -m 0755 ${filespath}/rustc-ppc-fixup ${destroot}${lx}/rustc-ppc-fixup
     xinstall -m 0644 ${filespath}/psm-powerpc32_darwin.s ${destroot}${lx}/psm-powerpc32_darwin.s
-    # the cargo users run: every rustc call goes through rustc-ppc-fixup
-    # (an existing RUSTC_WRAPPER, such as sccache, is kept and run by it)
-    set w [open ${destroot}${prefix}/bin/cargo w]
-    puts $w "#!/bin/sh"
-    puts $w "# cargo for PowerPC Mac OS X: compiles crates with powerpc-apple-darwin fixes"
-    puts $w "# added (see the ppc-ports cargo port and ${lx}/rustc-ppc-fixup)."
-    puts $w "if \[ -n \"\$RUSTC_WRAPPER\" \] && \[ \"\$RUSTC_WRAPPER\" != ${lx}/rustc-ppc-fixup \]; then"
-    puts $w "    CARGO_PPC_INNER_RUSTC_WRAPPER=\$RUSTC_WRAPPER; export CARGO_PPC_INNER_RUSTC_WRAPPER"
-    puts $w "fi"
-    puts $w "RUSTC_WRAPPER=${lx}/rustc-ppc-fixup; export RUSTC_WRAPPER"
-    puts $w "exec ${lx}/cargo \"\$@\""
-    close $w
-    file attributes ${destroot}${prefix}/bin/cargo -permissions 0755
+    # the cargo users run (files/cargo-wrapper.sh): every rustc call goes through
+    # rustc-ppc-fixup, and MacPorts' own builds of 10.5 ports may fix their lock file
+    xinstall -m 0755 ${filespath}/cargo-wrapper.sh ${destroot}${prefix}/bin/cargo
+    reinplace "s|@LX@|${lx}|g" ${destroot}${prefix}/bin/cargo
     foreach rel {etc/bash_completion.d/cargo share/zsh/site-functions/_cargo} {
         if {[file exists ${s}/${rel}]} {
             xinstall -d ${destroot}${prefix}/[file dirname ${rel}]

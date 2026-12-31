@@ -9,7 +9,7 @@ PortSystem          1.0
 
 name                mlir-23
 version             23.1.8
-revision            1
+revision            2
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
@@ -22,15 +22,24 @@ long_description    {*}${description}: the Multi-Level IR compiler framework, \
 set llvm_version    23
 set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
 # The prebuilt MLIR part of the tree, from its own llvm-darwin-ppc release.
-set ppc_build       2
+# The default build has no LLVM assertions, as MacPorts' own LLVM ports; with
+# +assertions, the build with them (slower; internal errors are caught instead
+# of producing bad code). ABI-breaking checks are on in both, so the two are
+# binary compatible and llvm-23, clang-23 and mlir-23 may differ in this.
+variant assertions description {Install the build with LLVM assertions enabled (slower)} {}
+if {[variant_isset assertions]} {
+    set ppc_build   2
+    set ppc_sums    {rmd160 7a6698ffffe5b9f1dcc3305e5ba0825f693d9b55 sha256 5b62fbc40f5cd938959121ea45df045673e753feca4d8d534ea2b854d0c039d3 size 87041820}
+} else {
+    set ppc_build   3
+    set ppc_sums    {rmd160 ba053981a82ec37eaa5b0bc1502e9060fb5bfe0f sha256 2bcd9f068597e057dc58448e4867541e2fe2eab4814c8833e4ae91d0142b37d3 size 71519240}
+}
 master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/mlir-${version}-ppc${ppc_build}/
 distname            mlir-${version}-darwin9-ppc
 dist_subdir         mlir-${llvm_version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  7a6698ffffe5b9f1dcc3305e5ba0825f693d9b55 \
-                    sha256  5b62fbc40f5cd938959121ea45df045673e753feca4d8d534ea2b854d0c039d3 \
-                    size    87041820
+checksums           {*}${ppc_sums}
 set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS

@@ -26,11 +26,13 @@ use Cwd qw(abs_path);
 
 my $HERE = dirname(abs_path($0));
 my $VERBOSE = $ENV{CARGO_PPC_FIXUP_VERBOSE} ? 1 : 0;
+my $FIX_VENDOR = 0;    # --fix-vendor: before cargo reads the manifests
 
 my %FIX;
 
 sub main {
 if (@ARGV >= 2 && $ARGV[0] eq '--fix-vendor') {
+    $FIX_VENDOR = 1;
     my $vendor = $ARGV[1];
     opendir(my $dh, $vendor) or die "rustc-ppc-fixup: $vendor: $!\n";
     for my $e (sort readdir $dh) {
@@ -175,16 +177,31 @@ sub checksums {
     return unless defined $s;
     for my $rel (keys %{$c->{touched}}) {
         my $p = "$c->{dir}/$rel";
-        my $out = `/usr/bin/openssl dgst -sha256 < '$p'`;
-        my ($h) = $out =~ /([0-9a-f]{64})/ or next;
+        my $h = sha256_hex($p) or next;
         # (cargo writes this file compact; other tools may add spaces)
         if ($s =~ /"\Q$rel\E"\s*:\s*"[0-9a-f]{64}"/) {
             $s =~ s/("\Q$rel\E"\s*:\s*")[0-9a-f]{64}(")/$1$h$2/;
         } else {
-            $s =~ s/("files"\s*:\s*\{)/$1"$rel":"$h",/;
+            # (an empty map, as MacPorts writes it, takes no comma)
+            $s =~ s/("files"\s*:\s*\{)(\s*)(\}?)/$3 ? qq($1"$rel":"$h"$2$3) : qq($1"$rel":"$h",$2)/e;
         }
     }
     spew($cj, $s);
+}
+
+# SHA-256 of a file: Digest::SHA (in Leopard's Perl), else shasum or a newer
+# openssl (Leopard's /usr/bin/openssl 0.9.7 has no SHA-256).
+sub sha256_hex {
+    my ($p) = @_;
+    if (eval { require Digest::SHA; 1 }) {
+        my $d = Digest::SHA->new(256);
+        eval { $d->addfile($p, "b"); 1 } and return $d->hexdigest;
+    }
+    for my $cmd ("/usr/bin/shasum -a 256 '$p'", "/opt/local/bin/openssl dgst -sha256 < '$p'") {
+        my $out = `$cmd 2>/dev/null`;
+        return $1 if $out =~ /([0-9a-f]{64})/;
+    }
+    return undef;
 }
 
 # object: big-endian Mach-O relocations had r_symbolnum shifted the wrong way
@@ -392,15 +409,115 @@ $FIX{os_info} = sub {
          "fn product_version() -> Option<String> {\n    #[cfg(not(target_arch = \"powerpc\"))]\n    if let Some(version) = product_version_from_file() {");
 };
 
-# cc: C++ code built for Mac OS X 10.5 PowerPC links GCC's libstdc++ (cc 1.2)
+# cc: C++ code built for Mac OS X 10.5 PowerPC links GCC's libstdc++. The new
+# branch returns what the Apple branch returns, with "stdc++" for "c++", so it
+# fits every cc version (1.2 wraps it in Cow::Borrowed, 1.10 does not).
 $FIX{cc} = sub {
     my ($c) = @_;
-    edit($c, "src/lib.rs", "                    if target.env == \"msvc\" {\n                        Ok(None)\n                    } else if target.vendor == \"apple\"\n",
-         "                    if target.env == \"msvc\" {\n                        Ok(None)\n"
-       . "                    } else if target.vendor == \"apple\" && target.arch == \"powerpc\" {\n"
-       . "                        // Mac OS X 10.5 PowerPC: GCC's libstdc++ (it has no libc++)\n"
-       . "                        Ok(Some(Cow::Borrowed(Path::new(\"stdc++\"))))\n"
-       . "                    } else if target.vendor == \"apple\"\n");
+    my $rel = "src/lib.rs";
+    my $p = "$c->{dir}/$rel";
+    my $s = slurp($p);
+    return unless defined $s;
+    my $mark = "// Mac OS X 10.5 PowerPC: GCC's libstdc++ (it has no libc++)";
+    # an earlier rule's branch, which may not fit this version: take it out
+    $s =~ s/\n {16,24}\} else if target\.vendor == "apple" && target\.arch == "powerpc" \{\n *\Q$mark\E\n[^\n]*\n(?= {16,24}\} else if target\.vendor == "apple")/\n/;
+    my $re = qr/\n( +)\} else if target\.vendor == "apple"\n((?:.*\n){1,12}?)( +)([^\n]*"c\+\+"[^\n]*)\n/;
+    if ($s !~ $re) {
+        print STDERR "rustc-ppc-fixup: cc: no single match in $rel (a newer version may not need it)\n" if $VERBOSE;
+        return;
+    }
+    my ($ind, $ret_ind, $ret) = ($1, $3, $4);
+    (my $mine = $ret) =~ s/"c\+\+"/"stdc++"/;
+    my $branch = "\n$ind} else if target.vendor == \"apple\" && target.arch == \"powerpc\" {\n$ret_ind$mark\n$ret_ind$mine";
+    my $old = slurp($p);
+    $s =~ s/\n( +)\} else if target\.vendor == "apple"\n/$branch\n$1} else if target.vendor == "apple"\n/;
+    $c->{touched}{$rel} = 1;
+    return if $s eq $old;
+    spew($p, $s);
+    $c->{changed}{$rel} = 1;
+};
+
+# core-graphics-types: Mach's boolean_t is an int on 32-bit PowerPC too
+# (mach/ppc/boolean.h), as on x86 and ARM
+$FIX{'core-graphics-types'} = sub {
+    my ($c) = @_;
+    edit($c, "src/base.rs", '#[cfg(any(target_arch = "x86", target_arch = "arm", target_arch = "aarch64"))]' . "\npub type boolean_t = libc::c_int;",
+         '#[cfg(any(target_arch = "x86", target_arch = "arm", target_arch = "aarch64", target_arch = "powerpc"))]' . "\npub type boolean_t = libc::c_int;");
+};
+
+# serial2: ioctl's request is a c_ulong, 32 bits on 32-bit PowerPC (the value fits)
+$FIX{serial2} = sub {
+    my ($c) = @_;
+    edit($c, "src/sys/unix/apple.rs", "const IOCTL_IOSSIOSPEED: u64 = 0x80045402;",
+         "const IOCTL_IOSSIOSPEED: libc::c_ulong = 0x80045402;");
+};
+
+# native-tls: on Mac OS X 10.5 PowerPC, its OpenSSL backend (as on other Unixes):
+# the Security framework one needs APIs from 10.6 and later. Its manifest changes
+# too (OpenSSL instead of security-framework), which counts only where cargo
+# reads it before resolving: MacPorts builds, through the cargo wrapper's
+# --fix-vendor pass. (Cargo.lock lists openssl already: it covers every target.)
+$FIX{'native-tls'} = sub {
+    my ($c) = @_;
+    my $apple = 'target_vendor = "apple"';
+    my $not_ppc = 'all(target_vendor = "apple", not(target_arch = "powerpc"))';
+    # The source may only follow the manifest: in front of rustc (after cargo has
+    # resolved), switch it only if the manifest was switched beforehand.
+    my $toml = slurp("$c->{dir}/Cargo.toml");
+    return unless defined $toml;
+    return if !$FIX_VENDOR && index($toml, $not_ppc) < 0;
+    for my $rel ("Cargo.toml", "src/lib.rs") {
+        my $s = slurp("$c->{dir}/$rel");
+        next unless defined $s;
+        if (index($s, $not_ppc) >= 0) { $c->{touched}{$rel} = 1; next; }
+        edit_all($c, $rel, $apple, $not_ppc);
+    }
+};
+
+# objc (0.2): no message-send module for 32-bit PowerPC. Darwin PowerPC returns
+# every struct through memory (the _stret sends); scalars, pointers and floating
+# point come back in registers. objc 0.2 can only tell by size and TypeId: 8-byte
+# integers and doubles are scalars, anything else over 4 bytes is a struct (a
+# struct of 4 bytes or less would be taken for a scalar; rare in Cocoa).
+$FIX{objc} = sub {
+    my ($c) = @_;
+    my $mod = "src/message/apple/mod.rs";
+    return unless -f "$c->{dir}/$mod";
+    edit($c, $mod, "#[cfg(target_arch = \"aarch64\")]\n#[path = \"arm64.rs\"]\nmod arch;",
+         "#[cfg(target_arch = \"aarch64\")]\n#[path = \"arm64.rs\"]\nmod arch;\n"
+       . "#[cfg(target_arch = \"powerpc\")]\n#[path = \"powerpc.rs\"]\nmod arch;");
+    write_file($c, "src/message/apple/powerpc.rs", <<'RS');
+use std::any::{Any, TypeId};
+use std::mem;
+
+use runtime::Imp;
+
+extern {
+    fn objc_msgSend();
+    fn objc_msgSend_stret();
+
+    fn objc_msgSendSuper();
+    fn objc_msgSendSuper_stret();
+}
+
+// 32-bit PowerPC Darwin returns every struct through a hidden pointer (the
+// _stret sends); integers, pointers and floating point come back in registers.
+fn returns_in_registers<R: Any>() -> bool {
+    let type_id = TypeId::of::<R>();
+    mem::size_of::<R>() <= 4 ||
+        type_id == TypeId::of::<u64>() ||
+        type_id == TypeId::of::<i64>() ||
+        type_id == TypeId::of::<f64>()
+}
+
+pub fn msg_send_fn<R: Any>() -> Imp {
+    if returns_in_registers::<R>() { objc_msgSend } else { objc_msgSend_stret }
+}
+
+pub fn msg_send_super_fn<R: Any>() -> Imp {
+    if returns_in_registers::<R>() { objc_msgSendSuper } else { objc_msgSendSuper_stret }
+}
+RS
 };
 
 # mlir-sys, tblgen: the C++ runtime of Mac OS X 10.5 is GCC's libstdc++ (no

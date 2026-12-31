@@ -10,7 +10,7 @@ PortSystem          1.0
 
 name                clang-22
 version             22.1.8
-revision            2
+revision            3
 categories          lang
 license             Apache-2 NCSA
 maintainers         nomaintainer
@@ -24,15 +24,24 @@ set llvm_version    22
 set llvm_dir        ${prefix}/libexec/llvm-${llvm_version}
 # The prebuilt tree, from a llvm-darwin-ppc release. Both llvm-NN and clang-NN
 # use the same archive (one download, shared through dist_subdir).
-set ppc_build       2
+# The default build has no LLVM assertions, as MacPorts' own LLVM ports; with
+# +assertions, the build with them (slower; internal errors are caught instead
+# of producing bad code). ABI-breaking checks are on in both, so the two are
+# binary compatible and llvm-22, clang-22 and mlir-22 may differ in this.
+variant assertions description {Install the build with LLVM assertions enabled (slower)} {}
+if {[variant_isset assertions]} {
+    set ppc_build   2
+    set ppc_sums    {rmd160 4b23de8f899a4941eccfb46f1ed5c879b1141e4d sha256 c9227fe75d88c7e6afc14d43c3c6e9bcd5da749cc4ba2ec5f4ffaa33dee679c8 size 196636144}
+} else {
+    set ppc_build   3
+    set ppc_sums    {rmd160 6aff5c14017f1698efeb9aa10ae13bdc841e54ee sha256 6287ea48a3b2c53847c562efccadcf1595dd2ac710b13f469d12136f09ccb935 size 164709664}
+}
 master_sites        https://github.com/cmstuberg/llvm-darwin-ppc/releases/download/llvm-${version}-ppc${ppc_build}/
 distname            llvm-${version}-darwin9-ppc
 dist_subdir         llvm-${llvm_version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  4b23de8f899a4941eccfb46f1ed5c879b1141e4d \
-                    sha256  c9227fe75d88c7e6afc14d43c3c6e9bcd5da749cc4ba2ec5f4ffaa33dee679c8 \
-                    size    196636144
+checksums           {*}${ppc_sums}
 set ppc_llvm_stage  ${worksrcpath}/opt/local/libexec/llvm-${llvm_version}
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS

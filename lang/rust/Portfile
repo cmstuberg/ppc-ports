@@ -9,7 +9,7 @@ PortSystem          1.0
 
 name                rust
 version             1.100.1
-revision            3
+revision            4
 categories          lang devel
 license             {MIT Apache-2}
 maintainers         nomaintainer
@@ -21,15 +21,15 @@ long_description    {*}${description}: the powerpc-apple-darwin target, with rus
                     running on the G4/G5 itself. Built from the patch series in \
                     rust-darwin-ppc on top of the Darwin PowerPC LLVM 22.
 
-set ppc_build       4
+set ppc_build       5
 master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
 distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  deb2e1e2be9e9752c2c80829d025ffba7d3405e0 \
-                    sha256  8f809411212ba5d7ea33efd8d185d61b6f2a5487919fd2c8214d5e934d054bdc \
-                    size    55100788
+checksums           rmd160  84fce2a153e86b8c0c0b203b125a49653fd00391 \
+                    sha256  e2e31873c68c942924df56abfe2e724c9b946589d648dd81acf4cbc0574a64c8 \
+                    size    55097948
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
 # GitHub requires; download with MacPorts' curl instead.
