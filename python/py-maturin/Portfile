@@ -6,6 +6,7 @@ PortGroup           python 1.0
 
 name                py-maturin
 version             1.16.0
+revision            1
 categories-append   devel
 license             MIT Apache-2
 # ppc-ports: also Mac OS X 10.5 PowerPC, with Rust from rust-darwin-ppc
@@ -29,7 +30,9 @@ if {${name} ne ${subport}} {
     depends_build-append \
                     port:py${python.version}-setuptools-rust
 
-    patchfiles      patch-maturin-command.diff
+    # ppc-ports: maturin knows Mac OS X on PowerPC (wheels tagged macosx_10_5_ppc)
+    patchfiles      patch-maturin-command.diff \
+                    patch-maturin-powerpc-darwin.diff
 
     if {${python.version} < 311} {
         depends_run-append \

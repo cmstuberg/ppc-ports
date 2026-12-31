@@ -520,6 +520,20 @@ pub fn msg_send_super_fn<R: Any>() -> Imp {
 RS
 };
 
+# sysinfo: its macOS sensor code (the SMC, through IOKit) exists for x86 and
+# aarch64 only; PowerPC takes the x86 one (no AppleSMC there: no sensors found)
+$FIX{sysinfo} = sub {
+    my ($c) = @_;
+    my $x86 = 'any(target_arch = "x86", target_arch = "x86_64")';
+    my $with_ppc = 'any(target_arch = "x86", target_arch = "x86_64", target_arch = "powerpc")';
+    for my $rel ("src/apple/macos/component/mod.rs", "src/apple/macos/ffi.rs") {
+        my $s = slurp("$c->{dir}/$rel");
+        next unless defined $s;
+        if (index($s, $with_ppc) >= 0) { $c->{touched}{$rel} = 1; next; }
+        edit_all($c, $rel, $x86, $with_ppc);
+    }
+};
+
 # mlir-sys, tblgen: the C++ runtime of Mac OS X 10.5 is GCC's libstdc++ (no
 # libc++; LLVM there is built against libstdc++)
 $FIX{'mlir-sys'} = sub {

@@ -9,7 +9,7 @@ PortSystem          1.0
 
 name                rust
 version             1.100.1
-revision            4
+revision            5
 categories          lang devel
 license             {MIT Apache-2}
 maintainers         nomaintainer
@@ -21,15 +21,15 @@ long_description    {*}${description}: the powerpc-apple-darwin target, with rus
                     running on the G4/G5 itself. Built from the patch series in \
                     rust-darwin-ppc on top of the Darwin PowerPC LLVM 22.
 
-set ppc_build       5
+set ppc_build       6
 master_sites        https://github.com/cmstuberg/rust-darwin-ppc/releases/download/rust-${version}-ppc${ppc_build}/
 distname            rust-${version}-darwin9-ppc
 dist_subdir         rust-${version}/ppc${ppc_build}
 use_xz              yes
 extract.mkdir       yes
-checksums           rmd160  84fce2a153e86b8c0c0b203b125a49653fd00391 \
-                    sha256  e2e31873c68c942924df56abfe2e724c9b946589d648dd81acf4cbc0574a64c8 \
-                    size    55097948
+checksums           rmd160  abdb5bc408d45334e5e6ed2cac2f849910b10964 \
+                    sha256  6920a1886d78dc6bc8784aa00753991390e233b9799737c9d24e0ca10913fc86 \
+                    size    55116508
 
 # MacPorts base on 10.5 fetches with Apple's libcurl, which cannot do the TLS
 # GitHub requires; download with MacPorts' curl instead.
@@ -51,7 +51,7 @@ pre-fetch {
 }
 
 # libLLVM with the Mac OS X 10.5 object fixes (llvm-22 build 2: revision 3 here).
-depends_lib         path:libexec/llvm-22/lib/libLLVM.dylib:llvm-22 \
+depends_lib         port:libunwind path:libexec/llvm-22/lib/libLLVM.dylib:llvm-22 \
                     port:libgcc15 port:legacy-support
 
 use_configure       no

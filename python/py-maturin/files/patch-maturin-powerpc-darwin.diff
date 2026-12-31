@@ -1,0 +1,26 @@
+--- src/target/mod.rs.orig
++++ src/target/mod.rs
+@@ -198,7 +198,8 @@
+             Arch::LoongArch64,
+         ],
+         Os::Windows => &[Arch::X86, Arch::X86_64, Arch::Aarch64],
+-        Os::Macos => &[Arch::Aarch64, Arch::X86_64],
++        // (and Mac OS X 10.5 on PowerPC, with Rust from rust-darwin-ppc)
++        Os::Macos => &[Arch::Aarch64, Arch::X86_64, Arch::Powerpc],
+         Os::Ios => &[Arch::Aarch64, Arch::X86_64],
+         Os::FreeBsd | Os::NetBsd => &[
+             Arch::Aarch64,
+--- src/target/platform_tag.rs.orig
++++ src/target/platform_tag.rs
+@@ -110,6 +110,11 @@
+                 format!("macosx_{x86_64_tag}_x86_64")
+             }
+         }
++        // Mac OS X on PowerPC (10.5, the last release for it)
++        (Os::Macos, Arch::Powerpc) => {
++            let version = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "10.5".to_string());
++            format!("macosx_{}_ppc", version.replace('.', "_"))
++        }
+         // iOS (simulator and device)
+         (Os::Ios, Arch::X86_64) | (Os::Ios, Arch::Aarch64) => {
+             let arch = if target.target_arch() == Arch::Aarch64 {
