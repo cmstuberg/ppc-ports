@@ -461,16 +461,29 @@ $FIX{'native-tls'} = sub {
     my ($c) = @_;
     my $apple = 'target_vendor = "apple"';
     my $not_ppc = 'all(target_vendor = "apple", not(target_arch = "powerpc"))';
-    # The source may only follow the manifest: in front of rustc (after cargo has
-    # resolved), switch it only if the manifest was switched beforehand.
+    # the manifest may quote its cfg strings either way: '...' or "..." with \"
+    (my $apple_esc = $apple) =~ s/"/\\"/g;
+    (my $not_ppc_esc = $not_ppc) =~ s/"/\\"/g;
     my $toml = slurp("$c->{dir}/Cargo.toml");
     return unless defined $toml;
-    return if !$FIX_VENDOR && index($toml, $not_ppc) < 0;
-    for my $rel ("Cargo.toml", "src/lib.rs") {
-        my $s = slurp("$c->{dir}/$rel");
-        next unless defined $s;
-        if (index($s, $not_ppc) >= 0) { $c->{touched}{$rel} = 1; next; }
-        edit_all($c, $rel, $apple, $not_ppc);
+    my $switched = sub { my $t = shift; index($t, $not_ppc) >= 0 || index($t, $not_ppc_esc) >= 0 };
+    # The manifest may change only where cargo has not resolved yet (--fix-vendor).
+    if ($FIX_VENDOR && !$switched->($toml)) {
+        edit_all($c, "Cargo.toml", $apple, $not_ppc);
+        edit_all($c, "Cargo.toml", $apple_esc, $not_ppc_esc);
+        $toml = slurp("$c->{dir}/Cargo.toml");
+    }
+    $c->{touched}{"Cargo.toml"} = 1 if $switched->($toml);
+    # The source follows the manifest, never alone (OpenSSL in the source with
+    # security-framework in the manifest does not build): switch it with a
+    # switched manifest, and back without one.
+    my $src = slurp("$c->{dir}/src/lib.rs");
+    return unless defined $src;
+    if ($switched->($toml)) {
+        if (index($src, $not_ppc) >= 0) { $c->{touched}{"src/lib.rs"} = 1; }
+        else { edit_all($c, "src/lib.rs", $apple, $not_ppc); }
+    } elsif (index($src, $not_ppc) >= 0) {
+        edit_all($c, "src/lib.rs", $not_ppc, $apple);
     }
 };
 
@@ -532,6 +545,41 @@ $FIX{sysinfo} = sub {
         if (index($s, $with_ppc) >= 0) { $c->{touched}{$rel} = 1; next; }
         edit_all($c, $rel, $x86, $with_ppc);
     }
+};
+
+# fsevent-sys: its path helper resolves through file reference URLs (10.6+); on
+# Mac OS X 10.5 PowerPC, the absolute path as given (FSEvents itself is 10.5)
+$FIX{'fsevent-sys'} = sub {
+    my ($c) = @_;
+    my $rel = "src/core_foundation.rs";
+    my $sig = "pub unsafe fn str_path_to_cfstring_ref(source: &str, err: &mut CFErrorRef) -> CFStringRef {";
+    edit($c, $rel, $sig, <<'RS' . "#[cfg(not(target_arch = \"powerpc\"))]\n" . $sig);
+/// Mac OS X 10.5 (PowerPC): no file reference URLs (10.6), so no resolving of
+/// links or of paths that do not exist yet; the absolute path as given.
+#[cfg(target_arch = "powerpc")]
+pub unsafe fn str_path_to_cfstring_ref(source: &str, _err: &mut CFErrorRef) -> CFStringRef {
+    let c_path = CString::new(source).unwrap();
+    let c_len = libc::strlen(c_path.as_ptr());
+    let url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault,
+        c_path.as_ptr(),
+        c_len as CFIndex,
+        false,
+    );
+    if url.is_null() {
+        return ptr::null_mut();
+    }
+    let absolute = CFURLCopyAbsoluteURL(url);
+    CFRelease(url);
+    if absolute.is_null() {
+        return ptr::null_mut();
+    }
+    let path = CFURLCopyFileSystemPath(absolute, kCFURLPOSIXPathStyle);
+    CFRelease(absolute);
+    path
+}
+
+RS
 };
 
 # mlir-sys, tblgen: the C++ runtime of Mac OS X 10.5 is GCC's libstdc++ (no

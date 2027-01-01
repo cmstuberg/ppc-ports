@@ -22,8 +22,41 @@ fi
 # (notify: kqueue instead of FSEvents), so the lock file no longer matches, and
 # --frozen refuses to fix it. --offline does it from the vendored crates alone,
 # as the PortGroup itself does when it patches a dependency.
+# C's bool is 4 bytes on PowerPC Mac OS X, Rust's is 1: a C struct with bool
+# fields that a crate shares with its own C code (compiled by the cc crate) gets
+# two layouts. GCC's -mone-byte-bool makes the C side match Rust. C only (the cc
+# crate reads CFLAGS_<target> for C, not C++), kept with the CFLAGS already set
+# (cc reads only the first of them it finds), and only if the C compiler takes it.
+cc_for_bool=${CC_powerpc_apple_darwin:-${CC:-cc}}
+if "$cc_for_bool" -mone-byte-bool -E -x c /dev/null > /dev/null 2>&1; then
+    case " ${CFLAGS_powerpc_apple_darwin:-} " in
+        *" -mone-byte-bool "*) ;;
+        *) CFLAGS_powerpc_apple_darwin="${CFLAGS_powerpc_apple_darwin:-${CFLAGS:-}} -mone-byte-bool"
+           export CFLAGS_powerpc_apple_darwin ;;
+    esac
+fi
+
 # (MacPorts sets HOME to the build's work area; cargo's home defaults to $HOME/.cargo)
 ch=${CARGO_HOME:-$HOME/.cargo}
+
+# A build that downloads its crates: fetch them first (with the same lock-file
+# options), so that the fixes below see every crate before cargo resolves.
+case "$1" in
+    build|b|check|c|run|r|test|t|bench|doc|rustc)
+        if [ ! -d "$ch/macports" ]; then
+            fa=""; want=""
+            for a in "$@"; do
+                if [ -n "$want" ]; then fa="$fa --manifest-path=$a"; want=""; continue; fi
+                case "$a" in
+                    --locked|--frozen|--offline) fa="$fa $a" ;;
+                    --manifest-path) want=1 ;;
+                    --manifest-path=*) fa="$fa $a" ;;
+                esac
+            done
+            @LX@/cargo fetch -q $fa > /dev/null 2>&1
+        fi ;;
+esac
+
 # Fix crates already on disk (vendored by MacPorts, or extracted from crates.io)
 # now, before cargo reads their manifests: some fixes choose different
 # dependencies on PowerPC, such as OpenSSL for TLS.
